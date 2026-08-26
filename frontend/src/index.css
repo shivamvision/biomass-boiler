@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+/* Dark mode is class-driven (`<html class="dark">`) rather than media-driven,
+   so the sidebar toggle can override the OS preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: oklch(0.99 0.004 106);
+  --foreground: oklch(0.21 0.02 55);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.21 0.02 55);
+  --muted: oklch(0.96 0.006 100);
+  --muted-foreground: oklch(0.52 0.02 60);
+  --border: oklch(0.91 0.008 90);
+  --input: oklch(0.91 0.008 90);
+  --ring: oklch(0.62 0.14 45);
+
+  /* Biomass = warm amber/ember against a neutral shell. */
+  --primary: oklch(0.62 0.15 48);
+  --primary-foreground: oklch(0.99 0.01 90);
+  --accent: oklch(0.95 0.02 80);
+  --accent-foreground: oklch(0.3 0.04 55);
+
+  --success: oklch(0.62 0.13 155);
+  --success-foreground: oklch(0.98 0.01 155);
+  --warning: oklch(0.75 0.15 80);
+  --warning-foreground: oklch(0.26 0.05 70);
+  --destructive: oklch(0.58 0.2 25);
+  --destructive-foreground: oklch(0.99 0.01 25);
+
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: oklch(0.19 0.012 60);
+  --foreground: oklch(0.95 0.008 90);
+  --card: oklch(0.23 0.014 60);
+  --card-foreground: oklch(0.95 0.008 90);
+  --muted: oklch(0.27 0.014 60);
+  --muted-foreground: oklch(0.68 0.015 75);
+  --border: oklch(0.32 0.016 60);
+  --input: oklch(0.32 0.016 60);
+  --ring: oklch(0.68 0.14 50);
+
+  --primary: oklch(0.7 0.15 52);
+  --primary-foreground: oklch(0.18 0.02 50);
+  --accent: oklch(0.3 0.03 60);
+  --accent-foreground: oklch(0.95 0.01 80);
+
+  --success: oklch(0.7 0.14 155);
+  --success-foreground: oklch(0.16 0.03 155);
+  --warning: oklch(0.8 0.15 82);
+  --warning-foreground: oklch(0.22 0.05 70);
+  --destructive: oklch(0.65 0.19 25);
+  --destructive-foreground: oklch(0.16 0.03 25);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  /* Keyboard focus is always visible; mouse focus is not. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility animate-fade-in {
+  animation: fade-in 0.18s ease-out;
+}

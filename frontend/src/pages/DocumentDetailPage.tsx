@@ -1,0 +1,382 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Download,
+  FileText,
+  Hash,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+
+import { StatusBadge, isInFlight } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import {
+  Badge,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  LoadingBlock,
+  Pagination,
+} from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/toast";
+import { useAuth } from "@/context/AuthContext";
+import { ApiError, api } from "@/lib/api";
+import {
+  cn,
+  collectionColor,
+  formatBytes,
+  formatDateTime,
+  formatNumber,
+} from "@/lib/utils";
+
+const CHUNKS_PER_PAGE = 8;
+
+type Tab = "overview" | "text" | "chunks" | "similar";
+
+export function DocumentDetailPage() {
+  const { documentId = "" } = useParams();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const { isAdmin, user } = useAuth();
+
+  const [tab, setTab] = useState<Tab>("overview");
+  const [chunkPage, setChunkPage] = useState(1);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const documentQuery = useQuery({
+    queryKey: ["document", documentId],
+    queryFn: () => api.getDocument(documentId),
+    refetchInterval: (query) =>
+      query.state.data && isInFlight(query.state.data.status) ? 3000 : false,
+  });
+
+  const doc = documentQuery.data;
+
+  const chunksQuery = useQuery({
+    queryKey: ["chunks", documentId, chunkPage],
+    queryFn: () => api.listChunks(documentId, chunkPage, CHUNKS_PER_PAGE),
+    enabled: tab === "chunks" && doc?.status === "ready",
+  });
+
+  const similarQuery = useQuery({
+    queryKey: ["similar", documentId],
+    queryFn: () => api.similarDocuments(documentId, 6),
+    enabled: tab === "similar" && doc?.status === "ready",
+  });
+
+  const reprocess = useMutation({
+    mutationFn: () => api.reprocessDocument(documentId),
+    onSuccess: () => {
+      toast.success("Re-indexing queued");
+      queryClient.invalidateQueries({ queryKey: ["document", documentId] });
+    },
+    onError: (e) => toast.error("Could not reprocess", asMessage(e)),
+  });
+
+  const remove = useMutation({
+    mutationFn: () => api.deleteDocument(documentId),
+    onSuccess: () => {
+      toast.success("Document deleted");
+      queryClient.invalidateQueries({ queryKey: ["documents"] });
+      navigate("/documents");
+    },
+    onError: (e) => toast.error("Could not delete", asMessage(e)),
+  });
+
+  if (documentQuery.isLoading) return <LoadingBlock label="Loading document…" />;
+
+  if (documentQuery.isError || !doc) {
+    return (
+      <div className="p-6">
+        <EmptyState
+          icon={<AlertCircle className="size-5" />}
+          title="Document not found"
+          description={asMessage(documentQuery.error) ?? "It may have been deleted."}
+          action={
+            <Button variant="outline" onClick={() => navigate("/documents")}>
+              Back to the Document Centre
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const canModify = isAdmin || doc.uploader?.id === user?.id;
+
+  const tabs: { id: Tab; label: string; disabled?: boolean }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "text", label: "Extracted text", disabled: !doc.text_preview },
+    { id: "chunks", label: `Chunks (${doc.chunk_count})`, disabled: doc.chunk_count === 0 },
+    { id: "similar", label: "Related", disabled: doc.status !== "ready" },
+  ];
+
+  return (
+    <div className="space-y-6 p-6">
+      <Link
+        to="/documents"
+        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="size-4" />
+        Document Centre
+      </Link>
+
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+            <FileText className="size-5 text-muted-foreground" />
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <h1 className="truncate text-xl font-semibold tracking-tight">{doc.title}</h1>
+            <p className="truncate text-sm text-muted-foreground">{doc.original_filename}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status={doc.status} />
+              {doc.collection && (
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-xs font-medium",
+                    collectionColor(doc.collection.color),
+                  )}
+                >
+                  {doc.collection.name}
+                </span>
+              )}
+              {doc.tags.map((tag) => (
+                <Badge key={tag} variant="outline">
+                  {tag}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() =>
+              api
+                .downloadDocument(doc.id, doc.original_filename)
+                .catch((e) => toast.error("Download failed", asMessage(e)))
+            }
+          >
+            <Download />
+            Download
+          </Button>
+          {canModify && (
+            <Button
+              variant="outline"
+              onClick={() => reprocess.mutate()}
+              loading={reprocess.isPending}
+            >
+              <RefreshCw />
+              Re-index
+            </Button>
+          )}
+          {canModify && (
+            <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
+              <Trash2 />
+              Delete
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {doc.status === "failed" && doc.error_message && (
+        <div className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="min-w-0 text-sm">
+            <p className="font-medium text-destructive">Indexing failed</p>
+            <p className="mt-0.5 break-words text-destructive/90">{doc.error_message}</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Fix the cause, then press Re-index. The stored file is untouched.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex gap-1 border-b border-border">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            disabled={item.disabled}
+            onClick={() => setTab(item.id)}
+            className={cn(
+              "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-40",
+              tab === item.id
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>File</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2.5 text-sm">
+              <Row label="Type" value={`.${doc.extension} · ${doc.content_type}`} />
+              <Row label="Size" value={formatBytes(doc.size_bytes)} />
+              <Row label="Pages" value={doc.page_count ? String(doc.page_count) : "—"} />
+              <Row label="Characters" value={formatNumber(doc.char_count)} />
+              <Row
+                label="Checksum"
+                value={
+                  <code className="break-all font-mono text-xs">
+                    {doc.checksum_sha256.slice(0, 32)}…
+                  </code>
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Indexing</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2.5 text-sm">
+              <Row label="Chunks" value={formatNumber(doc.chunk_count)} />
+              <Row label="Embedding model" value={doc.embedding_model ?? "—"} />
+              <Row label="Indexed at" value={formatDateTime(doc.processed_at)} />
+              <Row label="Uploaded by" value={doc.uploader?.full_name ?? "Unknown"} />
+              <Row label="Uploaded at" value={formatDateTime(doc.created_at)} />
+            </CardContent>
+          </Card>
+
+          {doc.description && (
+            <Card className="md:col-span-2">
+              <CardHeader>
+                <CardTitle>Description</CardTitle>
+              </CardHeader>
+              <CardContent className="whitespace-pre-wrap text-sm text-muted-foreground">
+                {doc.description}
+              </CardContent>
+            </Card>
+          )}
+
+          {Object.keys(doc.doc_metadata ?? {}).length > 0 && (
+            <Card className="md:col-span-2">
+              <CardHeader>
+                <CardTitle>Extracted metadata</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {Object.entries(doc.doc_metadata).map(([key, value]) => (
+                  <Row key={key} label={key} value={String(value) || "—"} />
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {tab === "text" && (
+        <Card>
+          <CardContent className="pt-5">
+            <pre className="scrollbar-thin max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-4 font-mono text-xs leading-relaxed">
+              {doc.text_preview}
+            </pre>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Preview of the extracted text. Long documents are truncated here but indexed in
+              full.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === "chunks" && (
+        <Card>
+          {chunksQuery.isLoading ? (
+            <LoadingBlock label="Loading chunks…" />
+          ) : (
+            <>
+              <div className="divide-y divide-border">
+                {chunksQuery.data?.items.map((chunk) => (
+                  <div key={chunk.id} className="space-y-2 p-4">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <Hash className="size-3" />
+                      <span>Chunk {chunk.chunk_index}</span>
+                      {chunk.page_number && <span>· page {chunk.page_number}</span>}
+                      <span>· ~{chunk.token_estimate} tokens</span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                      {chunk.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <Pagination
+                page={chunkPage}
+                pageSize={CHUNKS_PER_PAGE}
+                total={chunksQuery.data?.total ?? 0}
+                onPageChange={setChunkPage}
+              />
+            </>
+          )}
+        </Card>
+      )}
+
+      {tab === "similar" && (
+        <Card>
+          {similarQuery.isLoading ? (
+            <LoadingBlock label="Finding related documents…" />
+          ) : !similarQuery.data?.length ? (
+            <EmptyState
+              title="No related documents"
+              description="Index more material and related content will surface here."
+            />
+          ) : (
+            <div className="divide-y divide-border">
+              {similarQuery.data.map((hit) => (
+                <Link
+                  key={hit.chunk_id}
+                  to={`/documents/${hit.document_id}`}
+                  className="block space-y-1 p-4 hover:bg-accent/40"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="truncate text-sm font-medium">{hit.document_title}</p>
+                    <Badge variant="primary">{(hit.score * 100).toFixed(0)}% match</Badge>
+                  </div>
+                  <p className="line-clamp-2 text-sm text-muted-foreground">{hit.content}</p>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => remove.mutate()}
+        loading={remove.isPending}
+        title="Delete this document?"
+        message="The stored file and every indexed chunk will be removed permanently."
+      />
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 text-right font-medium">{value}</span>
+    </div>
+  );
+}
+
+function asMessage(error: unknown): string | undefined {
+  return error instanceof ApiError ? error.message : undefined;
+}

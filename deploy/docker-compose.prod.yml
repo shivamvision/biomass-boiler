@@ -1,0 +1,32 @@
+# Postgres + pgvector for production.
+#   cd /www/wwwroot/biomass/deploy
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# The port is bound to 127.0.0.1 ONLY, so the database is not reachable from the
+# internet even if the server firewall is misconfigured. Everything that needs
+# it (the API, psql, backups) runs on the same host.
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: biomass_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-biomass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-biomass}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-biomass} -d ${POSTGRES_DB:-biomass}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  pgdata:
