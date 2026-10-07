@@ -18,33 +18,60 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from sqlalchemy import distinct, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import AdminUser, CurrentUser, DbSession, Pagination
-from app.models.document import Collection, Document, DocumentChunk, DocumentStatus
+from app.models.boiler import BoilerModel, document_boiler_models
+from app.models.document import (
+    Collection,
+    Document,
+    DocumentCategory,
+    DocumentChunk,
+    DocumentStatus,
+    DocumentView,
+)
 from app.models.user import UserRole
 from app.schemas.common import Message, Page
 from app.schemas.document import (
+    CATEGORY_LABELS,
+    CategoryCount,
     ChunkRead,
     DocumentDetail,
     DocumentRead,
     DocumentUpdate,
+    RecentlyViewed,
     SearchHit,
     UploadResponse,
     UploadResult,
 )
-from app.services.extraction import SUPPORTED_EXTENSIONS
+from app.services.extraction import IMAGE_EXTENSIONS, UPLOADABLE_EXTENSIONS
 from app.services.ingestion import notify_new_documents
-from app.services.search import find_similar
+from app.services.search import find_similar, for_boiler_model
 from app.services.storage import StorageError, storage
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 TEXT_PREVIEW_CHARS = 8000
-_DOCUMENT_LOADS = (
+DOCUMENT_LOADS = (
     selectinload(Document.uploader),
     selectinload(Document.collection),
+    selectinload(Document.boiler_models),
 )
+
+
+async def _load_boiler_models(db, ids: list[uuid.UUID]) -> list[BoilerModel]:
+    unique = list(dict.fromkeys(ids))
+    if not unique:
+        return []
+    models = list(
+        (await db.execute(select(BoilerModel).where(BoilerModel.id.in_(unique)))).scalars()
+    )
+    if len(models) != len(unique):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Boiler model not found"
+        )
+    return models
 
 
 def _split_tags(raw: str | None) -> list[str]:
@@ -56,6 +83,21 @@ def _split_tags(raw: str | None) -> list[str]:
         if cleaned:
             seen[cleaned] = None
     return list(seen)
+
+
+def document_search_filter(term: str):
+    pattern = f"%{term.strip()}%"
+    return or_(
+        Document.title.ilike(pattern),
+        Document.original_filename.ilike(pattern),
+        Document.description.ilike(pattern),
+        Document.tags.any(term.strip().lower()),
+        Document.id.in_(
+            select(document_boiler_models.c.document_id)
+            .join(BoilerModel, BoilerModel.id == document_boiler_models.c.boiler_model_id)
+            .where(or_(BoilerModel.name.ilike(pattern), BoilerModel.model_number.ilike(pattern)))
+        ),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -72,19 +114,34 @@ async def list_documents(
     uploader_id: uuid.UUID | None = None,
     extension: str | None = None,
     tag: list[str] | None = Query(None),
-    sort: str = Query("created_at", pattern="^(created_at|title|size_bytes|chunk_count)$"),
+    category: DocumentCategory | None = None,
+    boiler_model_id: uuid.UUID | None = None,
+    include_general: bool = Query(
+        False, description="With boiler_model_id, also include documents linked to no model"
+    ),
+    sort: str = Query(
+        "created_at",
+        pattern="^(created_at|updated_at|title|size_bytes|chunk_count|popular)$",
+        description="popular = most opened across all users",
+    ),
     order: str = Query("desc", pattern="^(asc|desc)$"),
 ) -> Page[DocumentRead]:
     filters = []
     if search:
-        pattern = f"%{search.strip()}%"
-        filters.append(
-            or_(
-                Document.title.ilike(pattern),
-                Document.original_filename.ilike(pattern),
-                Document.description.ilike(pattern),
+        filters.append(document_search_filter(search))
+    if category is not None:
+        filters.append(Document.category == category)
+    if boiler_model_id is not None:
+        if include_general:
+            filters.append(for_boiler_model(boiler_model_id))
+        else:
+            filters.append(
+                Document.id.in_(
+                    select(document_boiler_models.c.document_id).where(
+                        document_boiler_models.c.boiler_model_id == boiler_model_id
+                    )
+                )
             )
-        )
     if status_filter is not None:
         filters.append(Document.status == status_filter)
     if collection_id is not None:
@@ -100,12 +157,19 @@ async def list_documents(
         await db.execute(select(func.count()).select_from(Document).where(*filters))
     ).scalar_one()
 
-    column = getattr(Document, sort)
+    stmt = select(Document).options(*DOCUMENT_LOADS).where(*filters)
+    if sort == "popular":
+        views = (
+            select(DocumentView.document_id, func.sum(DocumentView.view_count).label("views"))
+            .group_by(DocumentView.document_id)
+            .subquery()
+        )
+        column = func.coalesce(views.c.views, 0)
+        stmt = stmt.outerjoin(views, views.c.document_id == Document.id)
+    else:
+        column = getattr(Document, sort)
     stmt = (
-        select(Document)
-        .options(*_DOCUMENT_LOADS)
-        .where(*filters)
-        .order_by(column.desc() if order == "desc" else column.asc())
+        stmt.order_by(column.desc() if order == "desc" else column.asc(), Document.title)
         .offset(pagination.offset)
         .limit(pagination.page_size)
     )
@@ -127,7 +191,49 @@ async def list_tags(db: DbSession, _: CurrentUser) -> list[str]:
 
 @router.get("/supported-types", response_model=dict[str, str])
 async def supported_types(_: CurrentUser) -> dict[str, str]:
-    return SUPPORTED_EXTENSIONS
+    return UPLOADABLE_EXTENSIONS
+
+
+@router.get("/categories", response_model=list[CategoryCount])
+async def list_categories(
+    db: DbSession,
+    _: CurrentUser,
+    ready_only: bool = Query(True, description="Count only documents that can be opened"),
+    boiler_model_id: uuid.UUID | None = None,
+) -> list[CategoryCount]:
+    stmt = select(Document.category, func.count()).group_by(Document.category)
+    if ready_only:
+        stmt = stmt.where(Document.status == DocumentStatus.READY)
+    if boiler_model_id is not None:
+        stmt = stmt.where(for_boiler_model(boiler_model_id))
+    counts = dict((await db.execute(stmt)).all())
+    return [
+        CategoryCount(value=category, label=label, count=counts.get(category, 0))
+        for category, label in CATEGORY_LABELS.items()
+    ]
+
+
+@router.get("/recently-viewed", response_model=list[RecentlyViewed])
+async def recently_viewed(
+    db: DbSession,
+    user: CurrentUser,
+    limit: int = Query(10, ge=1, le=50),
+) -> list[RecentlyViewed]:
+    rows = await db.execute(
+        select(DocumentView)
+        .options(selectinload(DocumentView.document).options(*DOCUMENT_LOADS))
+        .where(DocumentView.user_id == user.id)
+        .order_by(DocumentView.viewed_at.desc())
+        .limit(limit)
+    )
+    return [
+        RecentlyViewed(
+            viewed_at=view.viewed_at,
+            view_count=view.view_count,
+            document=DocumentRead.model_validate(view.document),
+        )
+        for view in rows.scalars()
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -141,11 +247,26 @@ async def upload_documents(
     collection_id: uuid.UUID | None = Form(None),
     tags: str | None = Form(None, description="Comma-separated"),
     description: str | None = Form(None),
+    category: DocumentCategory | None = Form(
+        None, description="Omit to file images under Images and everything else under Other"
+    ),
+    boiler_model_ids: str | None = Form(None, description="Comma-separated boiler model ids"),
 ) -> UploadResponse:
     if not files:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No files were provided"
         )
+
+    try:
+        parsed_model_ids = [
+            uuid.UUID(part.strip()) for part in (boiler_model_ids or "").split(",") if part.strip()
+        ]
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="boiler_model_ids must be comma-separated UUIDs",
+        ) from None
+    boiler_models = await _load_boiler_models(db, parsed_model_ids)
 
     if collection_id is not None:
         exists = (
@@ -168,14 +289,14 @@ async def upload_documents(
         filename = upload.filename or "untitled"
         extension = Path(filename).suffix.lstrip(".").lower()
 
-        if extension not in SUPPORTED_EXTENSIONS:
+        if extension not in UPLOADABLE_EXTENSIONS:
             results.append(
                 UploadResult(
                     filename=filename,
                     ok=False,
                     error=(
                         f"Unsupported type '.{extension or '?'}'. Allowed: "
-                        + ", ".join(sorted(SUPPORTED_EXTENSIONS))
+                        + ", ".join(sorted(UPLOADABLE_EXTENSIONS))
                     ),
                 )
             )
@@ -209,15 +330,22 @@ async def upload_documents(
             title=Path(filename).stem[:500] or filename,
             description=description,
             tags=parsed_tags,
+            category=category
+            or (
+                DocumentCategory.IMAGE
+                if extension in IMAGE_EXTENSIONS
+                else DocumentCategory.OTHER
+            ),
             original_filename=filename[:500],
             storage_key=stored.storage_key,
-            content_type=upload.content_type or SUPPORTED_EXTENSIONS[extension],
+            content_type=upload.content_type or UPLOADABLE_EXTENSIONS[extension],
             extension=extension,
             size_bytes=stored.size_bytes,
             checksum_sha256=stored.checksum_sha256,
             status=DocumentStatus.PENDING,
             uploaded_by_id=user.id,
             collection_id=collection_id,
+            boiler_models=list(boiler_models),
         )
         db.add(document)
         await db.flush()
@@ -232,7 +360,7 @@ async def upload_documents(
             for d in (
                 await db.execute(
                     select(Document)
-                    .options(*_DOCUMENT_LOADS)
+                    .options(*DOCUMENT_LOADS)
                     .where(Document.id.in_(list(pending.values())))
                 )
             ).scalars()
@@ -256,7 +384,7 @@ async def upload_documents(
 async def _get_document(db, document_id: uuid.UUID) -> Document:
     document = (
         await db.execute(
-            select(Document).options(*_DOCUMENT_LOADS).where(Document.id == document_id)
+            select(Document).options(*DOCUMENT_LOADS).where(Document.id == document_id)
         )
     ).scalar_one_or_none()
     if document is None:
@@ -290,6 +418,11 @@ async def update_document(
         )
 
     data = payload.model_dump(exclude_unset=True)
+    model_ids = data.pop("boiler_model_ids", None)
+    if model_ids is not None:
+        document.boiler_models = await _load_boiler_models(db, model_ids)
+    if "category" in data and data["category"] is None:
+        data.pop("category")  # the column is required; null means "leave as is"
     if "tags" in data and data["tags"] is not None:
         data["tags"] = _split_tags(",".join(data["tags"]))
     if data.get("collection_id") is not None:
@@ -306,8 +439,31 @@ async def update_document(
     for field, value in data.items():
         setattr(document, field, value)
     await db.commit()
+    # Sessions don't expire on commit, so without this the re-read below would
+    # return the stale `collection` relationship after a collection change.
+    db.expire(document)
 
     return DocumentRead.model_validate(await _get_document(db, document_id))
+
+
+@router.post("/{document_id}/view", response_model=Message)
+async def record_view(document_id: uuid.UUID, db: DbSession, user: CurrentUser) -> Message:
+    """Called by the mobile app whenever a document is opened."""
+    await _get_document(db, document_id)
+    stmt = insert(DocumentView).values(
+        id=uuid.uuid4(), user_id=user.id, document_id=document_id
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_document_view_per_user",
+            set_={
+                "viewed_at": func.now(),
+                "view_count": DocumentView.view_count + 1,
+            },
+        )
+    )
+    await db.commit()
+    return Message(detail="View recorded")
 
 
 @router.get("/{document_id}/download")
@@ -319,6 +475,21 @@ async def download_document(document_id: uuid.UUID, db: DbSession, _: CurrentUse
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(exc)) from exc
     return FileResponse(
         path, filename=document.original_filename, media_type=document.content_type
+    )
+
+
+@router.get("/{document_id}/thumbnail")
+async def document_thumbnail(document_id: uuid.UUID, db: DbSession, _: CurrentUser):
+    document = await _get_document(db, document_id)
+    if not document.thumbnail_key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No thumbnail")
+    try:
+        path = storage.absolute_path(document.thumbnail_key)
+    except StorageError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    # The URL is versioned by processing time, so caching for a month is safe.
+    return FileResponse(
+        path, media_type="image/webp", headers={"Cache-Control": "private, max-age=2592000"}
     )
 
 
@@ -398,10 +569,11 @@ async def delete_document(
             detail="You can only delete documents you uploaded",
         )
 
-    storage_key = document.storage_key
+    keys = [k for k in (document.storage_key, document.thumbnail_key) if k]
     await db.delete(document)  # chunks cascade
     await db.commit()
-    storage.delete(storage_key)
+    for key in keys:
+        storage.delete(key)
     return Message(detail="Document deleted")
 
 
@@ -416,9 +588,15 @@ async def bulk_delete(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No documents were selected"
         )
     documents = list(
-        (await db.execute(select(Document).where(Document.id.in_(document_ids)))).scalars()
+        (
+            await db.execute(
+                select(Document)
+                .options(selectinload(Document.boiler_models))
+                .where(Document.id.in_(document_ids))
+            )
+        ).scalars()
     )
-    keys = [d.storage_key for d in documents]
+    keys = [k for d in documents for k in (d.storage_key, d.thumbnail_key) if k]
     for document in documents:
         await db.delete(document)
     await db.commit()

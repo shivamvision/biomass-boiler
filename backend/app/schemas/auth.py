@@ -1,6 +1,32 @@
-from pydantic import BaseModel, EmailStr
+from typing import Literal
 
-from app.schemas.user import UserRead
+from pydantic import BaseModel, EmailStr, Field
+
+from app.schemas.user import ProfileFields, UserRead
+
+Language = Literal["en", "it"]
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+    language: Language | None = Field(
+        default=None, description="Email language; defaults to the account's language"
+    )
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+    new_password: str = Field(min_length=10, max_length=128)
+
+
+class ProfileUpdate(ProfileFields):
+    """Self-service edits. Email and role stay admin-managed."""
+
+    full_name: str | None = Field(default=None, min_length=1, max_length=200)
+    language: Language | None = None
+    notify_case_updates: bool | None = None
+    notify_new_cases: bool | None = None
 
 
 class LoginRequest(BaseModel):

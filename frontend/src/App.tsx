@@ -7,12 +7,16 @@ import { EmptyState, LoadingBlock } from "@/components/ui/primitives";
 import { ToastProvider } from "@/components/ui/toast";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api";
+import { BoilerModelsPage } from "@/pages/BoilerModelsPage";
 import { ChangePasswordPage } from "@/pages/ChangePasswordPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { DocumentCenterPage } from "@/pages/DocumentCenterPage";
 import { DocumentDetailPage } from "@/pages/DocumentDetailPage";
+import { IssueDetailPage } from "@/pages/IssueDetailPage";
+import { IssuesPage } from "@/pages/IssuesPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { SearchPage } from "@/pages/SearchPage";
+import { SupportSettingsPage } from "@/pages/SupportSettingsPage";
 import { UsersPage } from "@/pages/UsersPage";
 
 const queryClient = new QueryClient({
@@ -86,11 +90,22 @@ export default function App() {
               <Route path="documents" element={<DocumentCenterPage />} />
               <Route path="documents/:documentId" element={<DocumentDetailPage />} />
               <Route path="search" element={<SearchPage />} />
+              <Route path="issues" element={<IssuesPage />} />
+              <Route path="issues/:issueId" element={<IssueDetailPage />} />
+              <Route path="boiler-models" element={<BoilerModelsPage />} />
               <Route
                 path="users"
                 element={
                   <RequireAuth adminOnly>
                     <UsersPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="settings/support"
+                element={
+                  <RequireAuth adminOnly>
+                    <SupportSettingsPage />
                   </RequireAuth>
                 }
               />

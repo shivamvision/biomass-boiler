@@ -1,26 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, FileUp, UploadCloud, X, XCircle } from "lucide-react";
-import { useCallback, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 
+import { BoilerModelPicker } from "@/components/BoilerModelPicker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Badge } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { ApiError, api } from "@/lib/api";
+import { CATEGORY_OPTIONS } from "@/lib/labels";
 import { cn, formatBytes } from "@/lib/utils";
-import type { Collection, UploadResult } from "@/types";
+import type { BoilerModelBrief, Collection, DocumentCategory, UploadResult } from "@/types";
 
 export function UploadDialog({
   open,
   onClose,
   collections,
   defaultCollectionId,
+  defaultCategory,
+  defaultBoilerModels,
 }: {
   open: boolean;
   onClose: () => void;
   collections: Collection[];
   defaultCollectionId?: string;
+  defaultCategory?: DocumentCategory;
+  defaultBoilerModels?: BoilerModelBrief[];
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -30,8 +36,21 @@ export function UploadDialog({
   const [collectionId, setCollectionId] = useState(defaultCollectionId ?? "");
   const [tags, setTags] = useState("");
   const [description, setDescription] = useState("");
+  // "" lets the server decide: images become Images, everything else Other.
+  const [category, setCategory] = useState<DocumentCategory | "">(defaultCategory ?? "");
+  const [boilerModels, setBoilerModels] = useState<BoilerModelBrief[]>(
+    defaultBoilerModels ?? [],
+  );
   const [dragging, setDragging] = useState(false);
   const [results, setResults] = useState<UploadResult[] | null>(null);
+
+  // The dialog stays mounted, so pick up the page's current filters each time it opens.
+  useEffect(() => {
+    if (!open) return;
+    setCategory(defaultCategory ?? "");
+    setBoilerModels(defaultBoilerModels ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const { data: supportedTypes } = useQuery({
     queryKey: ["supported-types"],
@@ -81,6 +100,8 @@ export function UploadDialog({
         collection_id: collectionId || undefined,
         tags: tags || undefined,
         description: description || undefined,
+        category: category || undefined,
+        boiler_model_ids: boilerModels.map((m) => m.id),
       }),
     onSuccess: (response) => {
       setResults(response.results);
@@ -88,6 +109,8 @@ export function UploadDialog({
       queryClient.invalidateQueries({ queryKey: ["documents"] });
       queryClient.invalidateQueries({ queryKey: ["collections"] });
       queryClient.invalidateQueries({ queryKey: ["stats"] });
+      queryClient.invalidateQueries({ queryKey: ["document-categories"] });
+      queryClient.invalidateQueries({ queryKey: ["boiler-models"] });
       if (response.uploaded) {
         toast.success(
           `${response.uploaded} file${response.uploaded === 1 ? "" : "s"} queued`,
@@ -110,7 +133,7 @@ export function UploadDialog({
       open={open}
       onClose={close}
       title="Upload documents"
-      description="Files are stored, text-extracted, chunked and embedded for semantic search."
+      description="Files are stored, text-extracted, chunked and embedded for semantic search. Images are stored for viewing only."
       size="lg"
       footer={
         <>
@@ -221,6 +244,29 @@ export function UploadDialog({
             />
           </Field>
         </div>
+
+        <Field
+          label="Category"
+          htmlFor="category"
+          hint="Applied to every file in this batch. Automatic puts images under Images and everything else under Other."
+        >
+          <Select
+            id="category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value as DocumentCategory | "")}
+          >
+            <option value="">Automatic</option>
+            {CATEGORY_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+
+        <Field label="Boiler models">
+          <BoilerModelPicker value={boilerModels} onChange={setBoilerModels} />
+        </Field>
 
         <Field label="Description" htmlFor="description" hint="Applied to every file in this batch.">
           <Textarea

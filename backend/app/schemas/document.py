@@ -3,7 +3,19 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.document import DocumentStatus
+from app.models.document import DocumentCategory, DocumentStatus
+
+CATEGORY_LABELS: dict[DocumentCategory, str] = {
+    DocumentCategory.INSTALLATION: "Installation",
+    DocumentCategory.OPERATION: "Operation",
+    DocumentCategory.TROUBLESHOOTING: "Troubleshooting",
+    DocumentCategory.MAINTENANCE: "Maintenance",
+    DocumentCategory.USER_MANUAL: "User Manual",
+    DocumentCategory.SERVICE_MANUAL: "Service Manual",
+    DocumentCategory.WIRING_DIAGRAM: "Wiring Diagram",
+    DocumentCategory.IMAGE: "Image",
+    DocumentCategory.OTHER: "Other",
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -52,6 +64,14 @@ class CollectionBrief(BaseModel):
     color: str
 
 
+class BoilerModelBrief(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    model_number: str | None
+
+
 class DocumentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -59,6 +79,7 @@ class DocumentRead(BaseModel):
     title: str
     description: str | None
     tags: list[str]
+    category: DocumentCategory
     original_filename: str
     content_type: str
     extension: str
@@ -70,10 +91,12 @@ class DocumentRead(BaseModel):
     chunk_count: int
     embedding_model: str | None
     processed_at: datetime | None
+    thumbnail_url: str | None = None
     created_at: datetime
     updated_at: datetime
     uploader: UploaderBrief | None = None
     collection: CollectionBrief | None = None
+    boiler_models: list[BoilerModelBrief] = []
 
 
 class DocumentDetail(DocumentRead):
@@ -87,6 +110,20 @@ class DocumentUpdate(BaseModel):
     description: str | None = None
     tags: list[str] | None = None
     collection_id: uuid.UUID | None = None
+    category: DocumentCategory | None = None
+    boiler_model_ids: list[uuid.UUID] | None = None
+
+
+class CategoryCount(BaseModel):
+    value: DocumentCategory
+    label: str
+    count: int
+
+
+class RecentlyViewed(BaseModel):
+    viewed_at: datetime
+    view_count: int
+    document: DocumentRead
 
 
 class UploadResult(BaseModel):
@@ -120,6 +157,8 @@ class SearchRequest(BaseModel):
     limit: int = Field(10, ge=1, le=50)
     collection_id: uuid.UUID | None = None
     tags: list[str] | None = None
+    # Restrict to documents for this model, plus general ones linked to no model.
+    boiler_model_id: uuid.UUID | None = None
     min_score: float = Field(0.0, ge=0.0, le=1.0)
 
 

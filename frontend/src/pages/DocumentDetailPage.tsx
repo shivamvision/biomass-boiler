@@ -3,14 +3,14 @@ import {
   AlertCircle,
   ArrowLeft,
   Download,
-  FileText,
   Hash,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
+import { CategoryBadge, DocumentThumb } from "@/components/ApiImage";
 import { StatusBadge, isInFlight } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -18,6 +18,7 @@ import {
   Badge,
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
   EmptyState,
@@ -27,6 +28,7 @@ import {
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError, api } from "@/lib/api";
+import { CATEGORY_LABELS, boilerModelLabel, isImageDocument } from "@/lib/labels";
 import {
   cn,
   collectionColor,
@@ -110,12 +112,13 @@ export function DocumentDetailPage() {
   }
 
   const canModify = isAdmin || doc.uploader?.id === user?.id;
+  const isImage = isImageDocument(doc);
 
   const tabs: { id: Tab; label: string; disabled?: boolean }[] = [
     { id: "overview", label: "Overview" },
     { id: "text", label: "Extracted text", disabled: !doc.text_preview },
     { id: "chunks", label: `Chunks (${doc.chunk_count})`, disabled: doc.chunk_count === 0 },
-    { id: "similar", label: "Related", disabled: doc.status !== "ready" },
+    { id: "similar", label: "Related", disabled: doc.status !== "ready" || isImage },
   ];
 
   return (
@@ -130,14 +133,20 @@ export function DocumentDetailPage() {
 
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div className="flex min-w-0 items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-            <FileText className="size-5 text-muted-foreground" />
-          </div>
+          <DocumentThumb doc={doc} className="h-24 w-[4.5rem]" />
           <div className="min-w-0 space-y-1.5">
             <h1 className="truncate text-xl font-semibold tracking-tight">{doc.title}</h1>
             <p className="truncate text-sm text-muted-foreground">{doc.original_filename}</p>
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={doc.status} />
+              <Link to={`/documents?category=${doc.category}`}>
+                <CategoryBadge category={doc.category} />
+              </Link>
+              {doc.boiler_models.map((model) => (
+                <Link key={model.id} to={`/documents?boiler_model=${model.id}`}>
+                  <Badge variant="primary">{boilerModelLabel(model)}</Badge>
+                </Link>
+              ))}
               {doc.collection && (
                 <span
                   className={cn(
@@ -169,7 +178,7 @@ export function DocumentDetailPage() {
             <Download />
             Download
           </Button>
-          {canModify && (
+          {canModify && !isImage && (
             <Button
               variant="outline"
               onClick={() => reprocess.mutate()}
@@ -222,6 +231,20 @@ export function DocumentDetailPage() {
 
       {tab === "overview" && (
         <div className="grid gap-4 md:grid-cols-2">
+          {isImage && (
+            <Card className="md:col-span-2">
+              <CardHeader>
+                <CardTitle>Preview</CardTitle>
+                <CardDescription>
+                  Images are stored for viewing and are not AI-indexed.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ImagePreview documentId={doc.id} alt={doc.title} />
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle>File</CardTitle>
@@ -247,7 +270,19 @@ export function DocumentDetailPage() {
               <CardTitle>Indexing</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm">
-              <Row label="Chunks" value={formatNumber(doc.chunk_count)} />
+              <Row label="Category" value={CATEGORY_LABELS[doc.category]} />
+              <Row
+                label="Boiler models"
+                value={
+                  doc.boiler_models.length
+                    ? doc.boiler_models.map(boilerModelLabel).join(", ")
+                    : "All models (general)"
+                }
+              />
+              <Row
+                label="Chunks"
+                value={isImage ? "Not indexed (image)" : formatNumber(doc.chunk_count)}
+              />
               <Row label="Embedding model" value={doc.embedding_model ?? "—"} />
               <Row label="Indexed at" value={formatDateTime(doc.processed_at)} />
               <Row label="Uploaded by" value={doc.uploader?.full_name ?? "Unknown"} />
@@ -365,6 +400,41 @@ export function DocumentDetailPage() {
         message="The stored file and every indexed chunk will be removed permanently."
       />
     </div>
+  );
+}
+
+/** Fetches the image with the auth header and shows it from an object URL. */
+function ImagePreview({ documentId, alt }: { documentId: string; alt: string }) {
+  const blobQuery = useQuery({
+    queryKey: ["document-blob", documentId],
+    queryFn: () => api.fetchDocumentBlob(documentId),
+    staleTime: Infinity,
+  });
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!blobQuery.data) return;
+    const objectUrl = URL.createObjectURL(blobQuery.data);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [blobQuery.data]);
+
+  if (blobQuery.isError) {
+    return (
+      <p className="text-sm text-destructive">
+        Could not load the image: {asMessage(blobQuery.error) ?? "unknown error"}
+      </p>
+    );
+  }
+  if (!url) return <LoadingBlock label="Loading image…" />;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" title="Open full size">
+      <img
+        src={url}
+        alt={alt}
+        className="mx-auto max-h-[60vh] rounded-md border border-border object-contain"
+      />
+    </a>
   );
 }
 

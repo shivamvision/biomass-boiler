@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   Boxes,
+  ClipboardList,
   Cpu,
   Database,
   FileText,
@@ -9,6 +10,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { PriorityBadge } from "@/components/IssueBadges";
 import { PageHeader } from "@/components/layout/AppShell";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -32,8 +34,20 @@ export function DashboardPage() {
   });
   const storageQuery = useQuery({ queryKey: ["storage"], queryFn: api.storageStats });
   const providersQuery = useQuery({ queryKey: ["providers"], queryFn: api.providers });
+  const issueStatsQuery = useQuery({
+    queryKey: ["issue-stats"],
+    queryFn: api.issueStats,
+    refetchInterval: 30000,
+  });
+  const openIssuesQuery = useQuery({
+    queryKey: ["issues", "dashboard-open"],
+    queryFn: () =>
+      api.listIssues({ status: ["open", "in_progress"], page_size: 5, sort: "created_at" }),
+    refetchInterval: 30000,
+  });
 
   const stats = statsQuery.data;
+  const issueStats = issueStatsQuery.data;
 
   return (
     <div className="space-y-6 p-6">
@@ -45,7 +59,7 @@ export function DashboardPage() {
       {statsQuery.isLoading ? (
         <LoadingBlock label="Loading statistics…" />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard
             icon={<FileText className="size-4" />}
             label="Documents"
@@ -73,6 +87,16 @@ export function DashboardPage() {
             label="Users"
             value={formatNumber(stats?.total_users ?? 0)}
             hint={`${formatNumber(stats?.active_users ?? 0)} active`}
+          />
+          <StatCard
+            icon={<ClipboardList className="size-4" />}
+            label="Open issues"
+            value={formatNumber(issueStats?.open_total ?? 0)}
+            hint={
+              issueStats
+                ? `${formatNumber(issueStats.by_priority.critical ?? 0)} critical · ${formatNumber(issueStats.total)} total`
+                : undefined
+            }
           />
         </div>
       )}
@@ -114,6 +138,47 @@ export function DashboardPage() {
         </Card>
 
         <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <ClipboardList className="size-4" />
+                Open issues
+              </CardTitle>
+              <CardDescription>The latest faults raised from the field.</CardDescription>
+            </CardHeader>
+            {openIssuesQuery.isLoading ? (
+              <LoadingBlock />
+            ) : !openIssuesQuery.data?.items.length ? (
+              <CardContent className="text-sm text-muted-foreground">
+                No open issues.
+              </CardContent>
+            ) : (
+              <div className="divide-y divide-border border-t border-border">
+                {openIssuesQuery.data.items.map((issue) => (
+                  <Link
+                    key={issue.id}
+                    to={`/issues/${issue.id}`}
+                    className="flex items-center gap-3 px-5 py-2.5 hover:bg-accent/40"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{issue.title}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {issue.reference} · {formatRelative(issue.created_at)}
+                      </p>
+                    </div>
+                    <PriorityBadge priority={issue.priority} />
+                  </Link>
+                ))}
+                <Link
+                  to="/issues?status=open&status=in_progress"
+                  className="block px-5 py-2.5 text-xs font-medium text-primary hover:underline"
+                >
+                  View all issues
+                </Link>
+              </div>
+            )}
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">

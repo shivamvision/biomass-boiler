@@ -8,22 +8,35 @@
 
 import type {
   AskResponse,
+  BoilerModel,
+  BoilerModelDetail,
+  BoilerModelInput,
+  CategoryCount,
   Collection,
+  ConversationDetail,
+  Conversation,
   DocumentChunk,
   DocumentDetail,
   DocumentRecord,
   DocumentStats,
+  Issue,
+  IssueDetail,
+  IssueStats,
   Page,
   ProviderInfo,
+  QuickSearchResponse,
+  RecentlyViewed,
   SearchHit,
   SearchResponse,
+  SupportInfo,
   TokenPair,
   UploadResponse,
   User,
   UserCreated,
 } from "@/types";
 
-const API_BASE = `${import.meta.env.VITE_API_URL ?? ""}/api/v1`;
+const API_PREFIX = "/api/v1";
+const API_BASE = `${import.meta.env.VITE_API_URL ?? ""}${API_PREFIX}`;
 
 const ACCESS_KEY = "bb.access_token";
 const REFRESH_KEY = "bb.refresh_token";
@@ -185,8 +198,42 @@ export interface DocumentQuery {
   uploader_id?: string;
   extension?: string;
   tag?: string[];
+  category?: string;
+  boiler_model_id?: string;
+  include_general?: boolean;
   sort?: string;
   order?: "asc" | "desc";
+}
+
+export interface BoilerModelQuery {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  fuel_type?: string;
+  is_active?: boolean;
+  sort?: string;
+  order?: "asc" | "desc";
+}
+
+export interface IssueQuery {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  status?: string[];
+  priority?: string;
+  boiler_model_id?: string;
+  reported_by_id?: string;
+  mine?: boolean;
+  sort?: string;
+  order?: "asc" | "desc";
+}
+
+export interface ConversationQuery {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  issue_id?: string;
+  all_users?: boolean;
 }
 
 export interface UserQuery {
@@ -270,17 +317,49 @@ export const api = {
     request<SearchHit[]>(`/documents/${id}/similar${query({ limit })}`),
   listTags: () => request<string[]>("/documents/tags"),
   supportedTypes: () => request<Record<string, string>>("/documents/supported-types"),
+  documentCategories: (params: { ready_only?: boolean; boiler_model_id?: string } = {}) =>
+    request<CategoryCount[]>(`/documents/categories${query(params)}`),
+  recentlyViewed: (limit = 10) =>
+    request<RecentlyViewed[]>(`/documents/recently-viewed${query({ limit })}`),
+  recordView: (id: string) =>
+    request<{ detail: string }>(`/documents/${id}/view`, { method: "POST" }),
 
   uploadDocuments: (
     files: File[],
-    meta: { collection_id?: string; tags?: string; description?: string } = {},
+    meta: {
+      collection_id?: string;
+      tags?: string;
+      description?: string;
+      category?: string;
+      boiler_model_ids?: string[];
+    } = {},
   ) => {
     const form = new FormData();
     files.forEach((file) => form.append("files", file));
     if (meta.collection_id) form.append("collection_id", meta.collection_id);
     if (meta.tags) form.append("tags", meta.tags);
     if (meta.description) form.append("description", meta.description);
+    if (meta.category) form.append("category", meta.category);
+    if (meta.boiler_model_ids?.length) {
+      form.append("boiler_model_ids", meta.boiler_model_ids.join(","));
+    }
     return request<UploadResponse>("/documents/upload", { method: "POST", body: form });
+  },
+
+  /** Fetches a stored file with the Authorization header attached. */
+  fetchDocumentBlob: async (id: string) => {
+    const response = await request<Response>(`/documents/${id}/download`, { raw: true });
+    return response.blob();
+  },
+
+  /**
+   * Fetches an authenticated image the API hands out as a path, such as a
+   * document's `thumbnail_url` or a boiler model's `image_url`.
+   */
+  fetchApiBlob: async (apiPath: string) => {
+    const path = apiPath.startsWith(API_PREFIX) ? apiPath.slice(API_PREFIX.length) : apiPath;
+    const response = await request<Response>(path, { raw: true });
+    return response.blob();
   },
 
   /** Downloads go through fetch so the Authorization header is attached. */
@@ -311,9 +390,69 @@ export const api = {
     tags?: string[];
   }) => request<AskResponse>("/ask", { method: "POST", body: payload }),
   providers: () => request<ProviderInfo>("/ai/providers"),
+  quickSearch: (q: string, limit = 5) =>
+    request<QuickSearchResponse>(`/search/quick${query({ q, limit })}`),
+
+  // --- boiler models ---
+  listBoilerModels: (params: BoilerModelQuery = {}) =>
+    request<Page<BoilerModel>>(`/boiler-models${query(params)}`),
+  getBoilerModel: (id: string) => request<BoilerModelDetail>(`/boiler-models/${id}`),
+  listFuelTypes: () => request<string[]>("/boiler-models/fuel-types"),
+  createBoilerModel: (payload: BoilerModelInput) =>
+    request<BoilerModel>("/boiler-models", { method: "POST", body: payload }),
+  updateBoilerModel: (id: string, payload: Partial<BoilerModelInput>) =>
+    request<BoilerModel>(`/boiler-models/${id}`, { method: "PATCH", body: payload }),
+  deleteBoilerModel: (id: string) =>
+    request<{ detail: string }>(`/boiler-models/${id}`, { method: "DELETE" }),
+  uploadBoilerModelImage: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<BoilerModel>(`/boiler-models/${id}/image`, { method: "PUT", body: form });
+  },
+  deleteBoilerModelImage: (id: string) =>
+    request<BoilerModel>(`/boiler-models/${id}/image`, { method: "DELETE" }),
+
+  // --- help & support ---
+  getSupport: () => request<SupportInfo>("/support"),
+  updateSupport: (payload: SupportInfo) =>
+    request<SupportInfo>("/support", { method: "PUT", body: payload }),
+
+  // --- issues ---
+  listIssues: (params: IssueQuery = {}) => request<Page<Issue>>(`/issues${query(params)}`),
+  getIssue: (id: string) => request<IssueDetail>(`/issues/${id}`),
+  createIssue: (payload: {
+    title: string;
+    description: string;
+    priority?: string;
+    boiler_model_id?: string | null;
+    serial_number?: string | null;
+    site_name?: string | null;
+    assistance_method?: string | null;
+    conversation_ids?: string[];
+    document_ids?: string[];
+  }) => request<IssueDetail>("/issues", { method: "POST", body: payload }),
+  updateIssue: (id: string, payload: Record<string, unknown>) =>
+    request<IssueDetail>(`/issues/${id}`, { method: "PATCH", body: payload }),
+  deleteIssue: (id: string) =>
+    request<{ detail: string }>(`/issues/${id}`, { method: "DELETE" }),
+  linkIssueDocument: (id: string, document_id: string) =>
+    request<IssueDetail>(`/issues/${id}/documents`, {
+      method: "POST",
+      body: { document_id },
+    }),
+  unlinkIssueDocument: (id: string, documentId: string) =>
+    request<IssueDetail>(`/issues/${id}/documents/${documentId}`, { method: "DELETE" }),
+
+  // --- conversations ---
+  listConversations: (params: ConversationQuery = {}) =>
+    request<Page<Conversation>>(`/conversations${query(params)}`),
+  getConversation: (id: string) => request<ConversationDetail>(`/conversations/${id}`),
+  deleteConversation: (id: string) =>
+    request<{ detail: string }>(`/conversations/${id}`, { method: "DELETE" }),
 
   // --- dashboard ---
   stats: () => request<DocumentStats>("/stats"),
+  issueStats: () => request<IssueStats>("/stats/issues"),
   recentDocuments: (limit = 8) =>
     request<DocumentRecord[]>(`/stats/recent-documents${query({ limit })}`),
   storageStats: () => request<{ used_bytes: number; free_bytes: number }>("/stats/storage"),

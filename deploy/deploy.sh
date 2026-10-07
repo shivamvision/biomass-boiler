@@ -79,6 +79,10 @@ run_async(m())
     "$VENV/bin/alembic" upgrade head
   fi
 
+  log "Backend: document cover thumbnails"
+  # Only documents without a cover are touched, so this is cheap after the first run.
+  "$VENV/bin/python" -m scripts.manage generate-thumbnails || echo "  (skipped: thumbnail generation failed; see output above)"
+
   log "Backend: storage directory"
   STORAGE=$("$VENV/bin/python" -c "
 import sys; sys.path.insert(0,'.')

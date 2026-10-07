@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Download,
-  FileText,
   FolderPlus,
   Inbox,
   Layers,
@@ -15,6 +14,8 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { CategoryBadge, DocumentThumb } from "@/components/ApiImage";
+import { BoilerModelPicker } from "@/components/BoilerModelPicker";
 import { PageHeader } from "@/components/layout/AppShell";
 import { StatusBadge, isInFlight } from "@/components/StatusBadge";
 import { UploadDialog } from "@/components/UploadDialog";
@@ -32,8 +33,20 @@ import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
 import { useDebounced } from "@/hooks/useDebounced";
 import { ApiError, api } from "@/lib/api";
+import {
+  CATEGORY_LABELS,
+  CATEGORY_OPTIONS,
+  boilerModelLabel,
+  isImageDocument,
+} from "@/lib/labels";
 import { cn, collectionColor, formatBytes, formatRelative } from "@/lib/utils";
-import type { Collection, DocumentRecord, DocumentStatus } from "@/types";
+import type {
+  BoilerModelBrief,
+  Collection,
+  DocumentCategory,
+  DocumentRecord,
+  DocumentStatus,
+} from "@/types";
 
 const PAGE_SIZE = 15;
 
@@ -55,6 +68,8 @@ export function DocumentCenterPage() {
   const status = params.get("status") ?? "";
   const collectionId = params.get("collection") ?? "";
   const tag = params.get("tag") ?? "";
+  const category = params.get("category") ?? "";
+  const boilerModelId = params.get("boiler_model") ?? "";
   const [searchInput, setSearchInput] = useState(params.get("q") ?? "");
   const search = useDebounced(searchInput, 300);
 
@@ -87,8 +102,21 @@ export function DocumentCenterPage() {
 
   const { data: tags = [] } = useQuery({ queryKey: ["tags"], queryFn: api.listTags });
 
+  const { data: categories = [] } = useQuery({
+    queryKey: ["document-categories", "all"],
+    queryFn: () => api.documentCategories({ ready_only: false }),
+  });
+
+  const { data: boilerModels } = useQuery({
+    queryKey: ["boiler-models", "filter-options"],
+    queryFn: () => api.listBoilerModels({ page_size: 200, sort: "name" }),
+  });
+
   const documentsQuery = useQuery({
-    queryKey: ["documents", { page, search, status, collectionId, tag }],
+    queryKey: [
+      "documents",
+      { page, search, status, collectionId, tag, category, boilerModelId },
+    ],
     queryFn: () =>
       api.listDocuments({
         page,
@@ -97,6 +125,8 @@ export function DocumentCenterPage() {
         status: status || undefined,
         collection_id: collectionId || undefined,
         tag: tag ? [tag] : undefined,
+        category: category || undefined,
+        boiler_model_id: boilerModelId || undefined,
       }),
     // Poll while anything is still being indexed so statuses settle on their own.
     refetchInterval: (query) =>
@@ -120,6 +150,8 @@ export function DocumentCenterPage() {
     queryClient.invalidateQueries({ queryKey: ["documents"] });
     queryClient.invalidateQueries({ queryKey: ["collections"] });
     queryClient.invalidateQueries({ queryKey: ["stats"] });
+    queryClient.invalidateQueries({ queryKey: ["document-categories"] });
+    queryClient.invalidateQueries({ queryKey: ["boiler-models"] });
   };
 
   const reprocess = useMutation({
@@ -163,7 +195,9 @@ export function DocumentCenterPage() {
 
   const canModify = (doc: DocumentRecord) => isAdmin || doc.uploader?.id === user?.id;
 
-  const activeFilters = [status, collectionId, tag, search].filter(Boolean).length;
+  const activeFilters = [status, collectionId, tag, search, category, boilerModelId].filter(
+    Boolean,
+  ).length;
 
   return (
     <div className="space-y-6 p-6">
@@ -228,6 +262,30 @@ export function DocumentCenterPage() {
             {STATUS_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
+              </option>
+            ))}
+          </Select>
+          <Select
+            className="w-48"
+            value={category}
+            onChange={(e) => setParam("category", e.target.value)}
+          >
+            <option value="">Any category</option>
+            {categories.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label} ({c.count})
+              </option>
+            ))}
+          </Select>
+          <Select
+            className="w-48"
+            value={boilerModelId}
+            onChange={(e) => setParam("boiler_model", e.target.value)}
+          >
+            <option value="">Any boiler model</option>
+            {boilerModels?.items.map((model) => (
+              <option key={model.id} value={model.id}>
+                {boilerModelLabel(model)}
               </option>
             ))}
           </Select>
@@ -325,6 +383,7 @@ export function DocumentCenterPage() {
                   </th>
                   <th className="px-2 py-2.5 font-medium">Document</th>
                   <th className="px-2 py-2.5 font-medium">Status</th>
+                  <th className="hidden px-2 py-2.5 font-medium md:table-cell">Category</th>
                   <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Collection</th>
                   <th className="hidden px-2 py-2.5 font-medium xl:table-cell">Chunks</th>
                   <th className="hidden px-2 py-2.5 font-medium md:table-cell">Size</th>
@@ -349,7 +408,7 @@ export function DocumentCenterPage() {
                     </td>
                     <td className="px-2 py-3">
                       <div className="flex items-start gap-2.5">
-                        <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <DocumentThumb doc={doc} />
                         <div className="min-w-0">
                           <Link
                             to={`/documents/${doc.id}`}
@@ -360,6 +419,18 @@ export function DocumentCenterPage() {
                           <p className="truncate text-xs text-muted-foreground">
                             {doc.original_filename}
                           </p>
+                          {doc.boiler_models.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {doc.boiler_models.slice(0, 2).map((model) => (
+                                <Badge key={model.id} variant="primary">
+                                  {boilerModelLabel(model)}
+                                </Badge>
+                              ))}
+                              {doc.boiler_models.length > 2 && (
+                                <Badge variant="primary">+{doc.boiler_models.length - 2}</Badge>
+                              )}
+                            </div>
+                          )}
                           {doc.tags.length > 0 && (
                             <div className="mt-1 flex flex-wrap gap-1">
                               {doc.tags.slice(0, 3).map((t) => (
@@ -385,6 +456,17 @@ export function DocumentCenterPage() {
                           {doc.error_message}
                         </p>
                       )}
+                    </td>
+                    <td className="hidden px-2 py-3 md:table-cell">
+                      <button
+                        onClick={() =>
+                          setParam("category", category === doc.category ? "" : doc.category)
+                        }
+                        className="hover:opacity-80"
+                        title={`Filter by ${CATEGORY_LABELS[doc.category]}`}
+                      >
+                        <CategoryBadge category={doc.category} />
+                      </button>
                     </td>
                     <td className="hidden px-2 py-3 lg:table-cell">
                       {doc.collection ? (
@@ -416,7 +498,9 @@ export function DocumentCenterPage() {
                       <RowMenu
                         onDownload={() => download(doc)}
                         onReprocess={
-                          canModify(doc) ? () => reprocess.mutate(doc.id) : undefined
+                          canModify(doc) && !isImageDocument(doc)
+                            ? () => reprocess.mutate(doc.id)
+                            : undefined
                         }
                         onEdit={canModify(doc) ? () => setEditing(doc) : undefined}
                         onDelete={canModify(doc) ? () => setDeleting(doc) : undefined}
@@ -442,6 +526,8 @@ export function DocumentCenterPage() {
         onClose={() => setUploadOpen(false)}
         collections={collections}
         defaultCollectionId={collectionId || undefined}
+        defaultCategory={(category as DocumentCategory) || undefined}
+        defaultBoilerModels={boilerModels?.items.filter((m) => m.id === boilerModelId)}
       />
 
       {editing && (
@@ -628,6 +714,8 @@ function EditDocumentDialog({
   const [description, setDescription] = useState(document.description ?? "");
   const [tags, setTags] = useState(document.tags.join(", "));
   const [collectionId, setCollectionId] = useState(document.collection?.id ?? "");
+  const [category, setCategory] = useState<DocumentCategory>(document.category);
+  const [boilerModels, setBoilerModels] = useState<BoilerModelBrief[]>(document.boiler_models);
 
   const save = useMutation({
     mutationFn: () =>
@@ -639,6 +727,8 @@ function EditDocumentDialog({
           .map((t) => t.trim())
           .filter(Boolean),
         collection_id: collectionId || null,
+        category,
+        boiler_model_ids: boilerModels.map((m) => m.id),
       }),
     onSuccess: () => {
       toast.success("Document updated");
@@ -646,6 +736,8 @@ function EditDocumentDialog({
       queryClient.invalidateQueries({ queryKey: ["document", document.id] });
       queryClient.invalidateQueries({ queryKey: ["collections"] });
       queryClient.invalidateQueries({ queryKey: ["tags"] });
+      queryClient.invalidateQueries({ queryKey: ["document-categories"] });
+      queryClient.invalidateQueries({ queryKey: ["boiler-models"] });
       onClose();
     },
     onError: (e) => toast.error("Could not save", asMessage(e)),
@@ -697,7 +789,23 @@ function EditDocumentDialog({
           <Field label="Tags" htmlFor="tags" hint="Comma separated">
             <Input id="tags" value={tags} onChange={(e) => setTags(e.target.value)} />
           </Field>
+          <Field label="Category" htmlFor="category">
+            <Select
+              id="category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as DocumentCategory)}
+            >
+              {CATEGORY_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
+        <Field label="Boiler models">
+          <BoilerModelPicker value={boilerModels} onChange={setBoilerModels} />
+        </Field>
       </div>
     </Dialog>
   );

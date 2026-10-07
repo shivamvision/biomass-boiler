@@ -2,16 +2,70 @@ export type UserRole = "admin" | "user";
 
 export type DocumentStatus = "pending" | "processing" | "ready" | "failed";
 
-export interface User {
+export type DocumentCategory =
+  | "installation"
+  | "operation"
+  | "troubleshooting"
+  | "maintenance"
+  | "user_manual"
+  | "service_manual"
+  | "wiring_diagram"
+  | "image"
+  | "other";
+
+export type BoilerFeature =
+  | "high_efficiency"
+  | "automatic_operation"
+  | "low_emissions"
+  | "condensing_technology"
+  | "compact_design"
+  | "remote_monitoring"
+  | "multi_fuel"
+  | "quiet_operation";
+
+export type IssueStatus = "open" | "in_progress" | "resolved" | "closed";
+export type IssuePriority = "low" | "medium" | "high" | "critical";
+export type AssistanceMethod = "ai_assistant" | "documentation";
+export type MessageRole = "user" | "assistant";
+
+/** Contact details and address a user maintains from the mobile app. */
+export interface ProfileFields {
+  phone: string | null;
+  company: string | null;
+  job_title: string | null;
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  postal_code: string | null;
+  region: string | null;
+  country: string | null;
+}
+
+export interface User extends ProfileFields {
   id: string;
   email: string;
   full_name: string;
   role: UserRole;
   is_active: boolean;
   must_change_password: boolean;
+  language: string;
+  notify_case_updates: boolean;
+  notify_new_cases: boolean;
   last_login_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface SupportInfo {
+  company_name: string;
+  phone: string | null;
+  whatsapp: string | null;
+  emergency_phone: string | null;
+  email: string | null;
+  website: string | null;
+  address: string | null;
+  hours: string | null;
+  message: string | null;
 }
 
 export interface UserCreated {
@@ -56,11 +110,18 @@ export interface CollectionBrief {
   color: string;
 }
 
+export interface BoilerModelBrief {
+  id: string;
+  name: string;
+  model_number: string | null;
+}
+
 export interface DocumentRecord {
   id: string;
   title: string;
   description: string | null;
   tags: string[];
+  category: DocumentCategory;
   original_filename: string;
   content_type: string;
   extension: string;
@@ -72,10 +133,25 @@ export interface DocumentRecord {
   chunk_count: number;
   embedding_model: string | null;
   processed_at: string | null;
+  /** API path (e.g. /api/v1/documents/{id}/thumbnail?v=…); needs the auth header. */
+  thumbnail_url: string | null;
   created_at: string;
   updated_at: string;
   uploader: UploaderBrief | null;
   collection: CollectionBrief | null;
+  boiler_models: BoilerModelBrief[];
+}
+
+export interface CategoryCount {
+  value: DocumentCategory;
+  label: string;
+  count: number;
+}
+
+export interface RecentlyViewed {
+  viewed_at: string;
+  view_count: number;
+  document: DocumentRecord;
 }
 
 export interface DocumentDetail extends DocumentRecord {
@@ -138,6 +214,112 @@ export interface DocumentStats {
   by_extension: Record<string, number>;
   total_users: number;
   active_users: number;
+}
+
+export interface SpecificationRow {
+  label: string;
+  value: string;
+}
+
+export interface BoilerModelInput {
+  name: string;
+  manufacturer: string | null;
+  model_number: string | null;
+  series: string | null;
+  fuel_type: string | null;
+  output_min_kw: number | null;
+  output_max_kw: number | null;
+  description: string | null;
+  features: BoilerFeature[];
+  specifications: SpecificationRow[];
+  is_active: boolean;
+}
+
+export interface BoilerModel extends BoilerModelInput {
+  id: string;
+  slug: string;
+  /** API path of the product photo; needs the auth header. */
+  image_url: string | null;
+  created_at: string;
+  updated_at: string;
+  document_count: number;
+}
+
+export interface BoilerModelDetail extends BoilerModel {
+  categories: CategoryCount[];
+  open_issue_count: number;
+}
+
+export interface QuickSearchResponse {
+  query: string;
+  boiler_models: BoilerModel[];
+  documents: DocumentRecord[];
+  issues: Issue[];
+}
+
+export interface Issue {
+  id: string;
+  number: number;
+  reference: string;
+  title: string;
+  description: string;
+  status: IssueStatus;
+  priority: IssuePriority;
+  assistance_method: AssistanceMethod | null;
+  serial_number: string | null;
+  site_name: string | null;
+  resolution_notes: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+  boiler_model: BoilerModelBrief | null;
+  reporter: UploaderBrief | null;
+}
+
+export interface ConversationBrief {
+  id: string;
+  title: string;
+  last_message_at: string | null;
+  created_at: string;
+}
+
+export interface IssueDetail extends Issue {
+  documents: DocumentRecord[];
+  conversations: ConversationBrief[];
+}
+
+export interface IssueStats {
+  total: number;
+  open_total: number;
+  by_status: Record<string, number>;
+  by_priority: Record<string, number>;
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: MessageRole;
+  content: string;
+  sources: SearchHit[];
+  provider: string | null;
+  model: string | null;
+  created_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  issue_id: string | null;
+  boiler_model: BoilerModelBrief | null;
+  issue: { id: string; reference: string; title: string; status: IssueStatus } | null;
+  last_message_at: string | null;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  last_message_preview: string | null;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: ConversationMessage[];
 }
 
 export interface ProviderInfo {

@@ -5,10 +5,11 @@ from __future__ import annotations
 import time
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.factory import get_chat_provider, get_embedding_provider
+from app.models.boiler import document_boiler_models
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.schemas.document import AskResponse, SearchHit, SearchRequest, SearchResponse
 
@@ -21,6 +22,15 @@ Answer strictly from the numbered excerpts supplied in the user message. Rules:
 additional document would be needed. Never fill gaps from general knowledge.
 - Preserve units, tolerances, model numbers and safety limits exactly as written.
 - Be concise and technical; use short paragraphs or bullets."""
+
+
+def for_boiler_model(boiler_model_id: uuid.UUID):
+    """Documents linked to this model, or general documents linked to no model."""
+    linked = select(document_boiler_models.c.document_id).where(
+        document_boiler_models.c.boiler_model_id == boiler_model_id
+    )
+    any_model = select(document_boiler_models.c.document_id)
+    return or_(Document.id.in_(linked), Document.id.not_in(any_model))
 
 
 async def semantic_search(
@@ -45,6 +55,8 @@ async def semantic_search(
         stmt = stmt.where(Document.collection_id == params.collection_id)
     if params.tags:
         stmt = stmt.where(Document.tags.overlap(params.tags))
+    if params.boiler_model_id:
+        stmt = stmt.where(for_boiler_model(params.boiler_model_id))
 
     rows = (await db.execute(stmt)).all()
 
@@ -75,7 +87,7 @@ async def search(db: AsyncSession, params: SearchRequest) -> SearchResponse:
     return SearchResponse(query=params.query, hits=hits, took_ms=took_ms)
 
 
-def _build_context(hits: list[SearchHit]) -> str:
+def build_context(hits: list[SearchHit]) -> str:
     blocks = []
     for i, hit in enumerate(hits, start=1):
         location = f", page {hit.page_number}" if hit.page_number else ""
@@ -104,7 +116,7 @@ async def ask(db: AsyncSession, params: SearchRequest) -> AskResponse:
 
     user_message = (
         f"Question: {params.query}\n\n"
-        f"Excerpts from the knowledge base:\n\n{_build_context(hits)}"
+        f"Excerpts from the knowledge base:\n\n{build_context(hits)}"
     )
     answer = await chat.complete(
         system=ANSWER_SYSTEM_PROMPT,

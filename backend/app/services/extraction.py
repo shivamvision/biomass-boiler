@@ -23,6 +23,17 @@ SUPPORTED_EXTENSIONS: dict[str, str] = {
     "htm": "text/html",
 }
 
+# Photos and scanned wiring diagrams: stored and viewable in the library, but
+# they carry no text layer, so they skip extraction and embedding entirely.
+IMAGE_EXTENSIONS: dict[str, str] = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+}
+
+UPLOADABLE_EXTENSIONS: dict[str, str] = {**SUPPORTED_EXTENSIONS, **IMAGE_EXTENSIONS}
+
 PAGINATED_EXTENSIONS = {"pdf"}
 
 

@@ -4,6 +4,7 @@
     python -m scripts.manage reset-password --email a@b.com
     python -m scripts.manage list-users
     python -m scripts.manage delete-user   --email a@b.com
+    python -m scripts.manage generate-thumbnails [--force]
 
 Omit --password and a strong one is generated and printed once. This is the
 recovery path when every administrator is locked out, so it deliberately does
@@ -157,6 +158,35 @@ async def delete_user(email: str) -> int:
     return 0
 
 
+async def generate_thumbnails(force: bool) -> int:
+    """Covers for documents indexed before thumbnails existed (or all, with --force)."""
+    from app.models.document import Document, DocumentStatus
+    from app.services.ingestion import attach_thumbnail
+    from app.services.storage import StorageError, storage
+
+    async with AsyncSessionLocal() as db:
+        stmt = select(Document).where(Document.status == DocumentStatus.READY)
+        if not force:
+            stmt = stmt.where(Document.thumbnail_key.is_(None))
+        documents = list((await db.execute(stmt)).scalars())
+        made = 0
+        for document in documents:
+            try:
+                path = storage.absolute_path(document.storage_key)
+            except StorageError as exc:
+                print(f"ERR {document.original_filename}: {exc}")
+                continue
+            previous = await attach_thumbnail(document, path)
+            if document.thumbnail_key and document.thumbnail_key != previous:
+                await db.commit()
+                if previous:
+                    storage.delete(previous)
+                made += 1
+                print(f"OK  {document.original_filename}")
+    print(f"{made} thumbnail(s) generated for {len(documents)} document(s)")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="scripts.manage", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -176,6 +206,9 @@ def main() -> int:
     p = sub.add_parser("delete-user", help="Delete an account (documents are kept)")
     p.add_argument("--email", required=True)
 
+    p = sub.add_parser("generate-thumbnails", help="Render document covers that are missing")
+    p.add_argument("--force", action="store_true", help="Regenerate every cover")
+
     args = parser.parse_args()
 
     async def dispatch() -> int:
@@ -188,6 +221,8 @@ def main() -> int:
                 return await list_users()
             if args.command == "delete-user":
                 return await delete_user(args.email)
+            if args.command == "generate-thumbnails":
+                return await generate_thumbnails(args.force)
             return 1
         finally:
             await engine.dispose()

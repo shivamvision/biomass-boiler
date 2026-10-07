@@ -1,7 +1,10 @@
 import {
+  ClipboardList,
+  Factory,
   FolderTree,
   Flame,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   Menu,
   Moon,
@@ -20,8 +23,11 @@ import { cn, initials } from "@/lib/utils";
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/documents", label: "Document Centre", icon: FolderTree, end: false },
+  { to: "/issues", label: "Issues", icon: ClipboardList, end: false },
   { to: "/search", label: "Search & Ask", icon: Search, end: false },
+  { to: "/boiler-models", label: "Boiler Models", icon: Factory, end: false, adminOnly: true },
   { to: "/users", label: "Users", icon: Users, end: false, adminOnly: true },
+  { to: "/settings/support", label: "Support", icon: LifeBuoy, end: false, adminOnly: true },
 ];
 
 function useTheme() {

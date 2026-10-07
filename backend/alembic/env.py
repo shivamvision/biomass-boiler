@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from logging.config import fileConfig
 
 from alembic import context
@@ -8,6 +7,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import settings
+from app.core.runtime import run_async
 from app.db.base import Base
 from app.models import *  # noqa: F401,F403 - import every model so autogenerate sees it
 
@@ -63,7 +63,8 @@ async def run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
-    asyncio.run(run_async_migrations())
+    # Not asyncio.run(): psycopg's async driver can't use Windows' Proactor loop.
+    run_async(run_async_migrations())
 
 
 if context.is_offline_mode():

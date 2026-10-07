@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Copy,
   KeyRound,
+  Pencil,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -25,7 +26,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useDebounced } from "@/hooks/useDebounced";
 import { ApiError, api } from "@/lib/api";
 import { formatRelative, initials } from "@/lib/utils";
-import type { User, UserCreated } from "@/types";
+import type { ProfileFields, User, UserCreated } from "@/types";
 
 const PAGE_SIZE = 15;
 
@@ -43,6 +44,7 @@ export function UsersPage() {
   const [credential, setCredential] = useState<UserCreated | null>(null);
   const [resetting, setResetting] = useState<User | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
+  const [editing, setEditing] = useState<User | null>(null);
 
   const usersQuery = useQuery({
     queryKey: ["users", { page, search, role }],
@@ -150,6 +152,7 @@ export function UsersPage() {
               <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">User</th>
+                  <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Company</th>
                   <th className="px-2 py-2.5 font-medium">Role</th>
                   <th className="px-2 py-2.5 font-medium">Status</th>
                   <th className="hidden px-2 py-2.5 font-medium md:table-cell">Last sign-in</th>
@@ -184,6 +187,14 @@ export function UsersPage() {
                           </div>
                         </div>
                       </td>
+                      <td className="hidden px-2 py-3 lg:table-cell">
+                        <p className="truncate">{user.company ?? "—"}</p>
+                        {(user.phone || user.job_title) && (
+                          <p className="truncate text-xs text-muted-foreground">
+                            {[user.job_title, user.phone].filter(Boolean).join(" · ")}
+                          </p>
+                        )}
+                      </td>
                       <td className="px-2 py-3">
                         <Select
                           className="h-8 w-32 text-xs"
@@ -212,6 +223,15 @@ export function UsersPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Edit details"
+                            aria-label={`Edit ${user.full_name}`}
+                            onClick={() => setEditing(user)}
+                          >
+                            <Pencil />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon"
@@ -266,6 +286,17 @@ export function UsersPage() {
       />
 
       <CredentialDialog credential={credential} onClose={() => setCredential(null)} />
+
+      {editing && (
+        <EditUserDialog
+          user={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            invalidate();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(resetting)}
@@ -417,6 +448,140 @@ function CreateUserDialog({
             />
           </Field>
         )}
+      </div>
+    </Dialog>
+  );
+}
+
+const PROFILE_FIELDS = [
+  "phone",
+  "company",
+  "job_title",
+  "address_line1",
+  "address_line2",
+  "city",
+  "postal_code",
+  "region",
+  "country",
+] as const satisfies readonly (keyof ProfileFields)[];
+
+const LANGUAGE_LABELS: Record<string, string> = { en: "English", it: "Italiano" };
+
+function EditUserDialog({
+  user,
+  onClose,
+  onSaved,
+}: {
+  user: User;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const toast = useToast();
+  const [fullName, setFullName] = useState(user.full_name);
+  const [profile, setProfile] = useState<Record<keyof ProfileFields, string>>(
+    () =>
+      Object.fromEntries(PROFILE_FIELDS.map((key) => [key, user[key] ?? ""])) as Record<
+        keyof ProfileFields,
+        string
+      >,
+  );
+
+  const set = (key: keyof ProfileFields) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setProfile((current) => ({ ...current, [key]: e.target.value }));
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.updateUser(user.id, {
+        full_name: fullName.trim(),
+        ...Object.fromEntries(
+          PROFILE_FIELDS.map((key) => [key, profile[key].trim() || null]),
+        ),
+      }),
+    onSuccess: () => {
+      toast.success("User details saved");
+      onSaved();
+    },
+    onError: (e) => toast.error("Could not save", asMessage(e)),
+  });
+
+  const field = (key: keyof ProfileFields, label: string, props: { maxLength: number }) => (
+    <Field label={label} htmlFor={`profile-${key}`}>
+      <Input id={`profile-${key}`} value={profile[key]} onChange={set(key)} {...props} />
+    </Field>
+  );
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Edit user details"
+      description={`${user.email} · engineers can also edit these from their Profile in the app.`}
+      size="lg"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => save.mutate()}
+            loading={save.isPending}
+            disabled={!fullName.trim()}
+          >
+            Save changes
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Full name" htmlFor="profile-name">
+            <Input
+              id="profile-name"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              maxLength={200}
+            />
+          </Field>
+          {field("phone", "Phone", { maxLength: 40 })}
+          {field("company", "Company", { maxLength: 200 })}
+          {field("job_title", "Job title", { maxLength: 120 })}
+        </div>
+
+        <div className="space-y-3">
+          <p className="text-sm font-medium">Address</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {field("address_line1", "Address line 1", { maxLength: 200 })}
+            {field("address_line2", "Address line 2", { maxLength: 200 })}
+            {field("city", "City", { maxLength: 120 })}
+            {field("postal_code", "Postal code", { maxLength: 20 })}
+            {field("region", "Region / province", { maxLength: 120 })}
+            {field("country", "Country", { maxLength: 120 })}
+          </div>
+        </div>
+
+        <div className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+          <p>
+            App language:{" "}
+            <span className="font-medium text-foreground">
+              {LANGUAGE_LABELS[user.language] ?? user.language}
+            </span>
+          </p>
+          <p className="mt-1">
+            Notifications — case updates:{" "}
+            <span className="font-medium text-foreground">
+              {user.notify_case_updates ? "on" : "off"}
+            </span>
+            {user.role === "admin" && (
+              <>
+                {" · "}new cases:{" "}
+                <span className="font-medium text-foreground">
+                  {user.notify_new_cases ? "on" : "off"}
+                </span>
+              </>
+            )}
+          </p>
+          <p className="mt-1">Language and notification preferences are set by the user in the app.</p>
+        </div>
       </div>
     </Dialog>
   );

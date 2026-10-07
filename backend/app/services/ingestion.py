@@ -16,9 +16,11 @@ UUID — point Celery/ARQ at it and delete the sweeper.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import uuid as uuid_lib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import delete, select, update
 
@@ -28,7 +30,13 @@ from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.services.chunking import chunk_pages
-from app.services.extraction import PAGINATED_EXTENSIONS, ExtractionError, extract
+from app.services.extraction import (
+    IMAGE_EXTENSIONS,
+    PAGINATED_EXTENSIONS,
+    ExtractionError,
+    extract,
+)
+from app.services.images import ImageError, document_thumbnail
 from app.services.storage import StorageError, storage
 
 logger = logging.getLogger(__name__)
@@ -183,6 +191,10 @@ async def process_document(document_id: uuid_lib.UUID) -> None:
 
 
 async def _run_pipeline(db, document: Document) -> None:
+    if document.extension in IMAGE_EXTENSIONS:
+        await _store_without_indexing(db, document)
+        return
+
     embedder = get_embedding_provider()
 
     # 1. Extract (blocking IO/CPU -> worker thread)
@@ -232,9 +244,53 @@ async def _run_pipeline(db, document: Document) -> None:
     document.status = DocumentStatus.READY
     document.error_message = None
     document.processed_at = datetime.now(timezone.utc)
+    replaced_thumbnail = await attach_thumbnail(document, path)
 
     await db.commit()
+    if replaced_thumbnail:
+        storage.delete(replaced_thumbnail)
     logger.info("Indexed document %s (%d chunks)", document.id, len(chunks))
+
+
+async def _store_without_indexing(db, document: Document) -> None:
+    """Images are library content only: confirm the file exists, then mark ready."""
+    path = storage.absolute_path(document.storage_key)  # raises StorageError if missing
+
+    await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
+    document.extracted_text = None
+    document.char_count = 0
+    document.chunk_count = 0
+    document.page_count = None
+    document.embedding_model = None
+    document.status = DocumentStatus.READY
+    document.error_message = None
+    document.processed_at = datetime.now(timezone.utc)
+    replaced_thumbnail = await attach_thumbnail(document, path)
+
+    await db.commit()
+    if replaced_thumbnail:
+        storage.delete(replaced_thumbnail)
+    logger.info("Stored image %s (not indexed)", document.id)
+
+
+async def attach_thumbnail(document: Document, path: Path) -> str | None:
+    """Render and store a cover for `document`, setting thumbnail_key.
+
+    Returns the previous thumbnail's storage key, for the caller to delete once
+    the new key is committed. A thumbnail is a nicety: any failure is logged and
+    the document keeps whatever cover it had.
+    """
+    try:
+        webp = await asyncio.to_thread(document_thumbnail, path, document.extension)
+        if webp is None:
+            return None
+        stored = await asyncio.to_thread(storage.save, io.BytesIO(webp), "webp")
+    except (ImageError, StorageError) as exc:
+        logger.warning("No thumbnail for %s: %s", document.id, exc)
+        return None
+    previous = document.thumbnail_key
+    document.thumbnail_key = stored.storage_key
+    return previous
 
 
 async def _fail(db, document: Document, message: str) -> None:

@@ -19,7 +19,8 @@ biomass-bioler/
 │   ├── scripts/              Offline self-test
 │   ├── alembic/              Migrations
 │   └── storage/              Uploaded files (gitignored)
-└── frontend/                 Vite + React 18 + TypeScript + Tailwind v4
+├── frontend/                 Admin panel: Vite + React 18 + TypeScript + Tailwind v4
+└── mobile/                   Field app: Expo SDK 57 + React Native (see mobile/README.md)
 ```
 
 ---
@@ -90,6 +91,39 @@ involved; for production builds set `VITE_API_URL` to the API origin.
 Sign in with `FIRST_ADMIN_EMAIL` / `FIRST_ADMIN_PASSWORD` from your `.env`. The
 account is flagged `must_change_password`, so the first thing it does is force
 a password change.
+
+### 4. Mobile app
+
+```bash
+cd backend && python run.py --host 0.0.0.0   # reachable from a phone on the LAN
+cd mobile && npm install && npx expo start    # scan the QR code with Expo Go
+```
+
+See [mobile/README.md](mobile/README.md) for configuration and how offline works.
+
+### Upgrading an existing database
+
+Boiler models, document categories, issues and AI conversations arrived after
+the first release. On a database that already exists, apply them with:
+
+```bash
+cd backend
+alembic upgrade head
+```
+
+The migrations check what is already present, so they are also safe on a database
+built by `python -m app.initial_data` (which `deploy.sh` does on first run).
+
+Revision `20260917_0003` renames document categories to the mobile design's
+filters: `installation_manual` and `assembly_guide` become `installation`,
+`technical_bulletin` becomes `service_manual`. Review re-categorised documents
+in the Document Centre afterwards.
+
+Documents indexed before cover thumbnails existed get them with:
+
+```bash
+python -m scripts.manage generate-thumbnails
+```
 
 ---
 
@@ -191,7 +225,14 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | POST | `/api/v1/auth/login` | Returns access + refresh + user |
 | POST | `/api/v1/auth/refresh` | Rotates the refresh token |
 | POST | `/api/v1/auth/logout` | Revokes one refresh token |
-| GET | `/api/v1/auth/me` | Current user |
+| GET/PATCH | `/api/v1/auth/me` | Current user / update name, phone, company, address, language (`en`, `it`), notification preferences |
+| GET | `/api/v1/me/favorites`, `/me/favorites/ids` | Favorite documents and boiler models |
+| PUT/DELETE | `/api/v1/me/favorites/documents/{id}`, `/me/favorites/boiler-models/{id}` | Add / remove a favorite |
+| GET/POST | `/api/v1/me/boilers` | Boilers the user looks after (model, serial, site) |
+| PATCH/DELETE | `/api/v1/me/boilers/{id}` | |
+| GET/PUT | `/api/v1/support` | Help & Support contact details (GET is public, PUT admin) |
+| POST | `/api/v1/auth/forgot-password` | Emails a 6-digit code; same response whether or not the account exists |
+| POST | `/api/v1/auth/reset-password` | Email + code + new password; revokes all sessions |
 | POST | `/api/v1/auth/change-password` | Revokes all sessions |
 | GET/POST | `/api/v1/users` | List (search, filter, paginate) / create — admin |
 | GET/PATCH/DELETE | `/api/v1/users/{id}` | Admin |
@@ -202,16 +243,33 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | POST | `/api/v1/documents/upload` | Multi-file multipart |
 | GET | `/api/v1/documents/tags` | Distinct tags |
 | GET | `/api/v1/documents/supported-types` | |
+| GET | `/api/v1/documents/categories` | Library shelves with counts |
+| GET | `/api/v1/documents/recently-viewed` | Current user's recently opened documents |
 | GET/PATCH/DELETE | `/api/v1/documents/{id}` | |
+| POST | `/api/v1/documents/{id}/view` | Record an open (mobile) |
 | GET | `/api/v1/documents/{id}/download` | |
+| GET | `/api/v1/documents/{id}/thumbnail` | WebP cover (PDF page 1 or the image) |
 | GET | `/api/v1/documents/{id}/chunks` | Paginated |
 | GET | `/api/v1/documents/{id}/similar` | Nearest neighbours |
 | POST | `/api/v1/documents/{id}/reprocess` | Re-index |
 | POST | `/api/v1/documents/bulk-delete` | Admin |
+| GET | `/api/v1/boiler-models`, `/boiler-models/fuel-types` | Search, paginate; non-admins see active models |
+| GET | `/api/v1/boiler-models/{id}` | With per-category document counts, features, specifications |
+| GET/PUT/DELETE | `/api/v1/boiler-models/{id}/image` | Product photo (PUT/DELETE admin; stored as WebP, max 1400 px) |
+| POST/PATCH/DELETE | `/api/v1/boiler-models[/{id}]` | Admin |
+| GET/POST | `/api/v1/issues` | Cases (`HS-2026-00042`); non-admins see only their own. Create accepts `conversation_ids` / `document_ids` from a prior diagnosis |
+| GET/PATCH/DELETE | `/api/v1/issues/{id}` | Delete is admin-only |
+| POST/DELETE | `/api/v1/issues/{id}/documents[/{document_id}]` | Documents consulted for an issue |
+| GET/POST | `/api/v1/conversations` | AI assistant threads, optionally tied to an issue / model |
+| GET/PATCH/DELETE | `/api/v1/conversations/{id}` | Detail with messages / rename or link to a case / delete |
+| GET | `/api/v1/notifications`, `/notifications/unread-count` | Bell; text rendered in the user's language |
+| POST | `/api/v1/notifications/{id}/read`, `/notifications/read-all` | |
+| POST | `/api/v1/conversations/{id}/messages` | Ask; returns the question and cited answer |
+| GET | `/api/v1/search/quick` | Keyword lookup over models, document titles and own cases; splits scanned barcode/QR payloads |
 | POST | `/api/v1/search` | Semantic search over chunks |
 | POST | `/api/v1/ask` | Grounded answer with numbered citations |
 | GET | `/api/v1/ai/providers` | Active provider configuration |
-| GET | `/api/v1/stats`, `/stats/recent-documents`, `/stats/storage` | Dashboard |
+| GET | `/api/v1/stats`, `/stats/recent-documents`, `/stats/storage`, `/stats/issues` | Dashboard |
 | GET | `/health` | Liveness + DB + provider config |
 
 ---

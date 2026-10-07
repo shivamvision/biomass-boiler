@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from sqlalchemy import select, update
 
 from app.api.deps import CurrentUser, DbSession
@@ -19,9 +19,18 @@ from app.core.security import (
     verify_password,
 )
 from app.models.user import RefreshToken, User
-from app.schemas.auth import AccessToken, LoginRequest, RefreshRequest, TokenPair
+from app.schemas.auth import (
+    AccessToken,
+    ForgotPasswordRequest,
+    LoginRequest,
+    ProfileUpdate,
+    RefreshRequest,
+    ResetPasswordRequest,
+    TokenPair,
+)
 from app.schemas.common import Message
 from app.schemas.user import PasswordChange, UserRead
+from app.services import password_reset
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -125,6 +134,52 @@ async def logout(payload: RefreshRequest, db: DbSession) -> Message:
 @router.get("/me", response_model=UserRead)
 async def read_me(user: CurrentUser) -> UserRead:
     return UserRead.model_validate(user)
+
+
+@router.patch("/me", response_model=UserRead)
+async def update_me(payload: ProfileUpdate, user: CurrentUser, db: DbSession) -> UserRead:
+    data = payload.model_dump(exclude_unset=True)
+    for required in ("full_name", "language", "notify_case_updates", "notify_new_cases"):
+        if required in data and data[required] is None:
+            data.pop(required)
+    for field, value in data.items():
+        # Blank optional fields are stored as NULL, not as empty strings.
+        if isinstance(value, str):
+            value = value.strip() or None
+        if value is None and field == "full_name":
+            continue
+        setattr(user, field, value)
+    await db.commit()
+    await db.refresh(user)
+    return UserRead.model_validate(user)
+
+
+_RESET_REQUESTED = Message(
+    detail="If an account exists for that email, a 6-digit code is on its way."
+)
+
+
+@router.post("/forgot-password", response_model=Message)
+async def forgot_password(
+    payload: ForgotPasswordRequest, background: BackgroundTasks
+) -> Message:
+    """Always answers the same way, whether or not the account exists."""
+    background.add_task(
+        password_reset.request_reset_in_background, payload.email, payload.language
+    )
+    return _RESET_REQUESTED
+
+
+@router.post("/reset-password", response_model=Message)
+async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> Message:
+    try:
+        await password_reset.reset_password(db, payload.email, payload.code, payload.new_password)
+    except password_reset.InvalidResetCode:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That code is invalid or has expired. Request a new one.",
+        ) from None
+    return Message(detail="Password updated. Sign in with your new password.")
 
 
 @router.post("/change-password", response_model=Message)

@@ -6,9 +6,12 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession
+from app.api.v1.documents import DOCUMENT_LOADS
 from app.models.document import Document, DocumentChunk
-from app.models.user import User
+from app.models.issue import Issue, IssueStatus
+from app.models.user import User, UserRole
 from app.schemas.document import DocumentRead, DocumentStats
+from app.schemas.issue import IssueStats
 from app.services.storage import storage
 
 router = APIRouter(tags=["dashboard"])
@@ -63,19 +66,46 @@ async def dashboard_stats(db: DbSession, _: CurrentUser) -> DocumentStats:
 
 @router.get("/stats/recent-documents", response_model=list[DocumentRead])
 async def recent_documents(db: DbSession, _: CurrentUser, limit: int = 8) -> list[DocumentRead]:
-    from sqlalchemy.orm import selectinload
-
     documents = list(
         (
             await db.execute(
                 select(Document)
-                .options(selectinload(Document.uploader), selectinload(Document.collection))
+                .options(*DOCUMENT_LOADS)
                 .order_by(Document.created_at.desc())
                 .limit(min(limit, 50))
             )
         ).scalars()
     )
     return [DocumentRead.model_validate(d) for d in documents]
+
+
+@router.get("/stats/issues", response_model=IssueStats)
+async def issue_stats(db: DbSession, user: CurrentUser) -> IssueStats:
+    # Same visibility as GET /issues: non-admins only count what they reported.
+    scope = [] if user.role == UserRole.ADMIN else [Issue.reported_by_id == user.id]
+    by_status = {
+        str(getattr(row[0], "value", row[0])): row[1]
+        for row in (
+            await db.execute(
+                select(Issue.status, func.count()).where(*scope).group_by(Issue.status)
+            )
+        ).all()
+    }
+    by_priority = {
+        str(getattr(row[0], "value", row[0])): row[1]
+        for row in (
+            await db.execute(
+                select(Issue.priority, func.count()).where(*scope).group_by(Issue.priority)
+            )
+        ).all()
+    }
+    return IssueStats(
+        total=sum(by_status.values()),
+        open_total=by_status.get(IssueStatus.OPEN.value, 0)
+        + by_status.get(IssueStatus.IN_PROGRESS.value, 0),
+        by_status=by_status,
+        by_priority=by_priority,
+    )
 
 
 @router.get("/stats/storage", response_model=dict[str, int])

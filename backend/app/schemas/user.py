@@ -23,7 +23,21 @@ class UserCreate(UserBase):
     must_change_password: bool = True
 
 
-class UserUpdate(BaseModel):
+class ProfileFields(BaseModel):
+    """Contact details and address the user maintains from the mobile app."""
+
+    phone: str | None = Field(default=None, max_length=40)
+    company: str | None = Field(default=None, max_length=200)
+    job_title: str | None = Field(default=None, max_length=120)
+    address_line1: str | None = Field(default=None, max_length=200)
+    address_line2: str | None = Field(default=None, max_length=200)
+    city: str | None = Field(default=None, max_length=120)
+    postal_code: str | None = Field(default=None, max_length=20)
+    region: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+
+
+class UserUpdate(ProfileFields):
     email: EmailStr | None = None
     full_name: str | None = Field(default=None, min_length=1, max_length=200)
     role: UserRole | None = None
@@ -40,11 +54,14 @@ class PasswordChange(BaseModel):
     new_password: str = Field(min_length=10, max_length=128)
 
 
-class UserRead(UserBase):
+class UserRead(UserBase, ProfileFields):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     must_change_password: bool
+    language: str = "en"
+    notify_case_updates: bool = True
+    notify_new_cases: bool = True
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime

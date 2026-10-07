@@ -60,6 +60,20 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 1200
     CHUNK_OVERLAP: int = 200
 
+    # --- Email (password reset codes) ---
+    # Leave SMTP_HOST empty in development: codes are then written to the
+    # server log instead of being emailed.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_SECURITY: Literal["starttls", "ssl", "none"] = "starttls"
+    EMAIL_FROM: str = "HERZ Energia <no-reply@example.com>"
+    PASSWORD_RESET_CODE_MINUTES: int = 15
+    PASSWORD_RESET_MAX_ATTEMPTS: int = 5
+    # Codes a single account may request per window, to stop inbox flooding.
+    PASSWORD_RESET_MAX_REQUESTS: int = 3
+
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
