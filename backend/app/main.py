@@ -77,6 +77,27 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+@app.middleware("http")
+async def unhandled_errors_as_json(request: Request, call_next):
+    """Turn an unhandled exception into a JSON 500 *inside* the CORS layer.
+
+    Starlette's own 500 is produced outside the middleware stack, so it carries
+    no CORS headers: the browser then blocks it and the admin panel can only
+    report "could not reach the server", hiding the real fault. Catching it here
+    means the response goes back out through CORSMiddleware like any other.
+    """
+    try:
+        return await call_next(request)
+    except Exception:  # noqa: BLE001 - logged, then reported as a plain 500
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error. Check the API log for the traceback."},
+        )
+
+
+# Added last, so it is the outermost layer and every response - including the
+# 500 above - passes through it.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
