@@ -8,8 +8,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Badge } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
+import { useDocumentCategories } from "@/hooks/useCategories";
 import { ApiError, api } from "@/lib/api";
-import { CATEGORY_OPTIONS } from "@/lib/labels";
 import { cn, formatBytes } from "@/lib/utils";
 import type { BoilerModelBrief, Collection, DocumentCategory, UploadResult } from "@/types";
 
@@ -51,6 +51,8 @@ export function UploadDialog({
     setBoilerModels(defaultBoilerModels ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const { data: categories } = useDocumentCategories();
 
   const { data: supportedTypes } = useQuery({
     queryKey: ["supported-types"],
@@ -256,9 +258,9 @@ export function UploadDialog({
             onChange={(e) => setCategory(e.target.value as DocumentCategory | "")}
           >
             <option value="">Automatic</option>
-            {CATEGORY_OPTIONS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+            {(categories ?? []).map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
               </option>
             ))}
           </Select>

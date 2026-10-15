@@ -8,6 +8,7 @@
 
 import type {
   AskResponse,
+  BoilerCategory,
   BoilerModel,
   BoilerModelDetail,
   BoilerModelInput,
@@ -15,13 +16,18 @@ import type {
   Collection,
   ConversationDetail,
   Conversation,
+  DocumentCategoryItem,
   DocumentChunk,
   DocumentDetail,
   DocumentRecord,
   DocumentStats,
+  DocumentVersion,
+  FaultStats,
+  FaultType,
   Issue,
   IssueDetail,
   IssueStats,
+  KnowledgeStats,
   Page,
   ProviderInfo,
   QuickSearchResponse,
@@ -210,9 +216,17 @@ export interface BoilerModelQuery {
   page_size?: number;
   search?: string;
   fuel_type?: string;
+  category_id?: string;
   is_active?: boolean;
   sort?: string;
   order?: "asc" | "desc";
+}
+
+export interface FaultStatsQuery {
+  /** Only cases raised in this window; omit for all time. */
+  days?: number;
+  boiler_model_id?: string;
+  limit?: number;
 }
 
 export interface IssueQuery {
@@ -222,6 +236,7 @@ export interface IssueQuery {
   status?: string[];
   priority?: string;
   boiler_model_id?: string;
+  fault_type_id?: string;
   reported_by_id?: string;
   mine?: boolean;
   sort?: string;
@@ -323,6 +338,80 @@ export const api = {
     request<RecentlyViewed[]>(`/documents/recently-viewed${query({ limit })}`),
   recordView: (id: string) =>
     request<{ detail: string }>(`/documents/${id}/view`, { method: "POST" }),
+  /** Requeues every indexable document; used by AI Knowledge Management. */
+  reindexAllDocuments: () =>
+    request<{ detail: string }>("/documents/reindex-all", { method: "POST" }),
+
+  // --- document versions ---
+  listDocumentVersions: (id: string) =>
+    request<DocumentVersion[]>(`/documents/${id}/versions`),
+  uploadDocumentVersion: (id: string, file: File, note?: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (note?.trim()) form.append("note", note.trim());
+    return request<DocumentDetail>(`/documents/${id}/versions`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  downloadDocumentVersion: async (id: string, versionId: string, filename: string) => {
+    const response = await request<Response>(`/documents/${id}/versions/${versionId}/download`, {
+      raw: true,
+    });
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  // --- admin-managed lists ---
+  listDocumentCategories: () => request<DocumentCategoryItem[]>("/document-categories"),
+  createDocumentCategory: (payload: {
+    name: string;
+    slug?: string;
+    description?: string | null;
+    icon?: string | null;
+    color?: string | null;
+    position?: number;
+  }) => request<DocumentCategoryItem>("/document-categories", { method: "POST", body: payload }),
+  updateDocumentCategory: (id: string, payload: Record<string, unknown>) =>
+    request<DocumentCategoryItem>(`/document-categories/${id}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  deleteDocumentCategory: (id: string) =>
+    request<{ detail: string }>(`/document-categories/${id}`, { method: "DELETE" }),
+
+  listFaultTypes: (params: { include_inactive?: boolean } = {}) =>
+    request<FaultType[]>(`/fault-types${query(params)}`),
+  createFaultType: (payload: {
+    name: string;
+    slug?: string;
+    description?: string | null;
+    position?: number;
+    is_active?: boolean;
+  }) => request<FaultType>("/fault-types", { method: "POST", body: payload }),
+  updateFaultType: (id: string, payload: Record<string, unknown>) =>
+    request<FaultType>(`/fault-types/${id}`, { method: "PATCH", body: payload }),
+  deleteFaultType: (id: string) =>
+    request<{ detail: string }>(`/fault-types/${id}`, { method: "DELETE" }),
+
+  listBoilerCategories: () => request<BoilerCategory[]>("/boiler-categories"),
+  createBoilerCategory: (payload: {
+    name: string;
+    slug?: string;
+    description?: string | null;
+    icon?: string | null;
+    position?: number;
+  }) => request<BoilerCategory>("/boiler-categories", { method: "POST", body: payload }),
+  updateBoilerCategory: (id: string, payload: Record<string, unknown>) =>
+    request<BoilerCategory>(`/boiler-categories/${id}`, { method: "PATCH", body: payload }),
+  deleteBoilerCategory: (id: string) =>
+    request<{ detail: string }>(`/boiler-categories/${id}`, { method: "DELETE" }),
 
   uploadDocuments: (
     files: File[],
@@ -453,6 +542,9 @@ export const api = {
   // --- dashboard ---
   stats: () => request<DocumentStats>("/stats"),
   issueStats: () => request<IssueStats>("/stats/issues"),
+  faultStats: (params: FaultStatsQuery = {}) =>
+    request<FaultStats>(`/stats/faults${query(params)}`),
+  knowledgeStats: () => request<KnowledgeStats>("/stats/knowledge"),
   recentDocuments: (limit = 8) =>
     request<DocumentRecord[]>(`/stats/recent-documents${query({ limit })}`),
   storageStats: () => request<{ used_bytes: number; free_bytes: number }>("/stats/storage"),

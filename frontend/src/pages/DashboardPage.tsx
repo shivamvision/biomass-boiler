@@ -6,8 +6,10 @@ import {
   Database,
   FileText,
   HardDrive,
-  Users as UsersIcon,
+  HardHat,
+  Wrench,
 } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PriorityBadge } from "@/components/IssueBadges";
@@ -22,10 +24,12 @@ import {
   EmptyState,
   LoadingBlock,
 } from "@/components/ui/primitives";
+import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
-import { formatBytes, formatNumber, formatRelative } from "@/lib/utils";
+import { cn, formatBytes, formatNumber, formatRelative } from "@/lib/utils";
 
 export function DashboardPage() {
+  const { isAdmin } = useAuth();
   const statsQuery = useQuery({ queryKey: ["stats"], queryFn: api.stats, refetchInterval: 15000 });
   const recentQuery = useQuery({
     queryKey: ["recent-documents"],
@@ -83,10 +87,12 @@ export function DashboardPage() {
             }
           />
           <StatCard
-            icon={<UsersIcon className="size-4" />}
-            label="Users"
-            value={formatNumber(stats?.total_users ?? 0)}
-            hint={`${formatNumber(stats?.active_users ?? 0)} active`}
+            icon={<HardHat className="size-4" />}
+            label="Total technicians"
+            value={formatNumber(stats?.technicians ?? 0)}
+            hint={`${formatNumber(stats?.active_technicians ?? 0)} active · ${formatNumber(
+              stats?.administrators ?? 0,
+            )} admins`}
           />
           <StatCard
             icon={<ClipboardList className="size-4" />}
@@ -100,6 +106,9 @@ export function DashboardPage() {
           />
         </div>
       )}
+
+      {/* The faults endpoint is admin-only, so engineers do not see an empty card. */}
+      {isAdmin && <MostCommonFaultsCard />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -237,6 +246,112 @@ export function DashboardPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+const FAULT_PERIODS: { label: string; days?: number }[] = [
+  { label: "30 days", days: 30 },
+  { label: "90 days", days: 90 },
+  { label: "12 months", days: 365 },
+  { label: "All time" },
+];
+
+/**
+ * Which faults engineers hit most, from the fault type chosen when a case is
+ * logged. Cases with no fault type are counted separately rather than hidden,
+ * so the ranking is never quietly based on a fraction of the data.
+ */
+function MostCommonFaultsCard() {
+  const [periodIndex, setPeriodIndex] = useState(1);
+  const period = FAULT_PERIODS[periodIndex]!;
+
+  const faultsQuery = useQuery({
+    queryKey: ["fault-stats", period.days ?? "all"],
+    queryFn: () => api.faultStats({ days: period.days, limit: 8 }),
+  });
+
+  const stats = faultsQuery.data;
+  const busiest = stats?.items[0]?.count ?? 0;
+
+  return (
+    <Card>
+      <CardHeader className="flex-row items-start justify-between gap-4">
+        <div className="space-y-1">
+          <CardTitle className="flex items-center gap-2">
+            <Wrench className="size-4" />
+            Most common faults
+          </CardTitle>
+          <CardDescription>
+            Ranked by the fault type chosen when the case was logged.
+          </CardDescription>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {FAULT_PERIODS.map((item, index) => (
+            <button
+              key={item.label}
+              onClick={() => setPeriodIndex(index)}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                index === periodIndex
+                  ? "bg-primary/12 text-primary"
+                  : "text-muted-foreground hover:bg-accent",
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </CardHeader>
+
+      {faultsQuery.isLoading ? (
+        <LoadingBlock />
+      ) : !stats?.items.length ? (
+        <EmptyState
+          icon={<Wrench className="size-5" />}
+          title="No cases in this period"
+          description="Faults appear here once engineers log cases from the mobile app."
+        />
+      ) : (
+        <CardContent className="space-y-3">
+          {stats.items.map((fault) => (
+            <div key={fault.fault_type_id ?? "uncategorised"} className="space-y-1">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                {fault.fault_type_id ? (
+                  <Link
+                    to={`/issues?fault_type=${fault.fault_type_id}`}
+                    className="truncate font-medium hover:text-primary hover:underline"
+                  >
+                    {fault.name}
+                  </Link>
+                ) : (
+                  <span className="truncate text-muted-foreground">{fault.name}</span>
+                )}
+                <span className="shrink-0 text-muted-foreground">
+                  {formatNumber(fault.count)}
+                  {fault.open_count > 0 && ` · ${formatNumber(fault.open_count)} open`}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn(
+                    "h-full rounded-full",
+                    fault.fault_type_id ? "bg-primary" : "bg-muted-foreground/40",
+                  )}
+                  style={{ width: `${busiest ? (fault.count / busiest) * 100 : 0}%` }}
+                />
+              </div>
+            </div>
+          ))}
+
+          <p className="pt-1 text-xs text-muted-foreground">
+            {formatNumber(stats.total_cases)} case(s) in this period
+            {stats.uncategorised > 0 &&
+              ` · ${formatNumber(stats.uncategorised)} without a fault type, so the ranking covers ${formatNumber(stats.categorised)}`}
+            .
+          </p>
+        </CardContent>
+      )}
+    </Card>
   );
 }
 

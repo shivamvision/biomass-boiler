@@ -33,12 +33,8 @@ import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
 import { useDebounced } from "@/hooks/useDebounced";
 import { ApiError, api } from "@/lib/api";
-import {
-  CATEGORY_LABELS,
-  CATEGORY_OPTIONS,
-  boilerModelLabel,
-  isImageDocument,
-} from "@/lib/labels";
+import { useCategoryMeta, useDocumentCategories } from "@/hooks/useCategories";
+import { boilerModelLabel, isImageDocument } from "@/lib/labels";
 import { cn, collectionColor, formatBytes, formatRelative } from "@/lib/utils";
 import type {
   BoilerModelBrief,
@@ -62,6 +58,7 @@ export function DocumentCenterPage() {
   const { isAdmin, user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const categoryMeta = useCategoryMeta();
   const [params, setParams] = useSearchParams();
 
   const page = Number(params.get("page") ?? 1);
@@ -463,7 +460,7 @@ export function DocumentCenterPage() {
                           setParam("category", category === doc.category ? "" : doc.category)
                         }
                         className="hover:opacity-80"
-                        title={`Filter by ${CATEGORY_LABELS[doc.category]}`}
+                        title={`Filter by ${categoryMeta(doc.category).label}`}
                       >
                         <CategoryBadge category={doc.category} />
                       </button>
@@ -710,6 +707,7 @@ function EditDocumentDialog({
 }) {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { data: categories } = useDocumentCategories();
   const [title, setTitle] = useState(document.title);
   const [description, setDescription] = useState(document.description ?? "");
   const [tags, setTags] = useState(document.tags.join(", "));
@@ -795,9 +793,9 @@ function EditDocumentDialog({
               value={category}
               onChange={(e) => setCategory(e.target.value as DocumentCategory)}
             >
-              {CATEGORY_OPTIONS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
+              {(categories ?? []).map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
                 </option>
               ))}
             </Select>

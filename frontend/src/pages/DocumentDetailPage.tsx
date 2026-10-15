@@ -6,6 +6,7 @@ import {
   Hash,
   RefreshCw,
   Trash2,
+  UploadCloud,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -13,7 +14,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { CategoryBadge, DocumentThumb } from "@/components/ApiImage";
 import { StatusBadge, isInFlight } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/dialog";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
+import { Field, Input } from "@/components/ui/form";
 import {
   Badge,
   Card,
@@ -27,8 +29,9 @@ import {
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
+import { useCategoryMeta } from "@/hooks/useCategories";
 import { ApiError, api } from "@/lib/api";
-import { CATEGORY_LABELS, boilerModelLabel, isImageDocument } from "@/lib/labels";
+import { boilerModelLabel, isImageDocument } from "@/lib/labels";
 import {
   cn,
   collectionColor,
@@ -36,10 +39,11 @@ import {
   formatDateTime,
   formatNumber,
 } from "@/lib/utils";
+import type { DocumentStatus } from "@/types";
 
 const CHUNKS_PER_PAGE = 8;
 
-type Tab = "overview" | "text" | "chunks" | "similar";
+type Tab = "overview" | "text" | "chunks" | "similar" | "versions";
 
 export function DocumentDetailPage() {
   const { documentId = "" } = useParams();
@@ -47,6 +51,7 @@ export function DocumentDetailPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { isAdmin, user } = useAuth();
+  const categoryMeta = useCategoryMeta();
 
   const [tab, setTab] = useState<Tab>("overview");
   const [chunkPage, setChunkPage] = useState(1);
@@ -116,6 +121,7 @@ export function DocumentDetailPage() {
 
   const tabs: { id: Tab; label: string; disabled?: boolean }[] = [
     { id: "overview", label: "Overview" },
+    { id: "versions", label: `Versions (v${doc.version})` },
     { id: "text", label: "Extracted text", disabled: !doc.text_preview },
     { id: "chunks", label: `Chunks (${doc.chunk_count})`, disabled: doc.chunk_count === 0 },
     { id: "similar", label: "Related", disabled: doc.status !== "ready" || isImage },
@@ -139,6 +145,9 @@ export function DocumentDetailPage() {
             <p className="truncate text-sm text-muted-foreground">{doc.original_filename}</p>
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={doc.status} />
+              <Badge variant="outline" title="Current file version">
+                v{doc.version}
+              </Badge>
               <Link to={`/documents?category=${doc.category}`}>
                 <CategoryBadge category={doc.category} />
               </Link>
@@ -270,7 +279,7 @@ export function DocumentDetailPage() {
               <CardTitle>Indexing</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm">
-              <Row label="Category" value={CATEGORY_LABELS[doc.category]} />
+              <Row label="Category" value={categoryMeta(doc.category).label} />
               <Row
                 label="Boiler models"
                 value={
@@ -314,6 +323,17 @@ export function DocumentDetailPage() {
             </Card>
           )}
         </div>
+      )}
+
+      {tab === "versions" && (
+        <VersionsCard
+          documentId={doc.id}
+          currentVersion={doc.version}
+          currentFilename={doc.original_filename}
+          currentSize={doc.size_bytes}
+          status={doc.status}
+          canModify={canModify}
+        />
       )}
 
       {tab === "text" && (
@@ -400,6 +420,184 @@ export function DocumentDetailPage() {
         message="The stored file and every indexed chunk will be removed permanently."
       />
     </div>
+  );
+}
+
+/**
+ * Version history. Replacing a file keeps the title, category and model links,
+ * archives the old file here and re-indexes the new one — so the AI only ever
+ * quotes the current revision.
+ */
+function VersionsCard({
+  documentId,
+  currentVersion,
+  currentFilename,
+  currentSize,
+  status,
+  canModify,
+}: {
+  documentId: string;
+  currentVersion: number;
+  currentFilename: string;
+  currentSize: number;
+  status: DocumentStatus;
+  canModify: boolean;
+}) {
+  const toast = useToast();
+  const [uploadOpen, setUploadOpen] = useState(false);
+
+  const versionsQuery = useQuery({
+    queryKey: ["document-versions", documentId],
+    queryFn: () => api.listDocumentVersions(documentId),
+  });
+
+  const download = (versionId: string, filename: string) =>
+    api
+      .downloadDocumentVersion(documentId, versionId, filename)
+      .catch((e) => toast.error("Download failed", asMessage(e)));
+
+  return (
+    <>
+      <Card>
+        <CardHeader className="flex-row items-start justify-between gap-4">
+          <div className="space-y-1">
+            <CardTitle>Version history</CardTitle>
+            <CardDescription>
+              Only the current version is searched by the AI assistant. Earlier files stay
+              downloadable for reference.
+            </CardDescription>
+          </div>
+          {canModify && (
+            <Button variant="outline" onClick={() => setUploadOpen(true)}>
+              <UploadCloud />
+              Upload new version
+            </Button>
+          )}
+        </CardHeader>
+
+        <div className="divide-y divide-border border-t border-border">
+          <div className="flex flex-wrap items-center gap-3 px-5 py-3">
+            <Badge variant="primary">v{currentVersion}</Badge>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{currentFilename}</p>
+              <p className="text-xs text-muted-foreground">
+                Current file · {formatBytes(currentSize)}
+                {isInFlight(status) && " · re-indexing…"}
+              </p>
+            </div>
+            <Badge variant="success">In use by the AI</Badge>
+          </div>
+
+          {versionsQuery.isLoading ? (
+            <LoadingBlock label="Loading history…" />
+          ) : (
+            versionsQuery.data?.map((version) => (
+              <div key={version.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                <Badge variant="outline">v{version.version}</Badge>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{version.original_filename}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatBytes(version.size_bytes)} · replaced{" "}
+                    {formatDateTime(version.replaced_at)}
+                    {version.replaced_by && ` by ${version.replaced_by.full_name}`}
+                  </p>
+                  {version.note && (
+                    <p className="mt-0.5 text-xs italic text-muted-foreground">{version.note}</p>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => download(version.id, version.original_filename)}
+                >
+                  <Download />
+                  Download
+                </Button>
+              </div>
+            ))
+          )}
+
+          {versionsQuery.data?.length === 0 && (
+            <p className="px-5 py-3 text-sm text-muted-foreground">
+              No earlier versions. Uploading a replacement keeps this file here.
+            </p>
+          )}
+        </div>
+      </Card>
+
+      {uploadOpen && (
+        <NewVersionDialog documentId={documentId} onClose={() => setUploadOpen(false)} />
+      )}
+    </>
+  );
+}
+
+function NewVersionDialog({
+  documentId,
+  onClose,
+}: {
+  documentId: string;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [file, setFile] = useState<File | null>(null);
+  const [note, setNote] = useState("");
+
+  const upload = useMutation({
+    mutationFn: () => api.uploadDocumentVersion(documentId, file!, note),
+    onSuccess: (updated) => {
+      toast.success(
+        `Version ${updated.version} uploaded`,
+        "The new file is being re-indexed; the AI switches to it once that finishes.",
+      );
+      queryClient.invalidateQueries({ queryKey: ["document", documentId] });
+      queryClient.invalidateQueries({ queryKey: ["document-versions", documentId] });
+      queryClient.invalidateQueries({ queryKey: ["documents"] });
+      onClose();
+    },
+    onError: (e) => toast.error("Could not upload", asMessage(e)),
+  });
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Upload new version"
+      description="The replacement keeps this document's title, category, tags and boiler models. The old file moves into the version history."
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => upload.mutate()} loading={upload.isPending} disabled={!file}>
+            Replace file
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="File" htmlFor="version-file">
+          <Input
+            id="version-file"
+            type="file"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+        </Field>
+        <Field
+          label="What changed?"
+          htmlFor="version-note"
+          hint="Shown next to this revision in the history, e.g. “2026 revision, new error codes”."
+        >
+          <Input
+            id="version-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={300}
+          />
+        </Field>
+      </div>
+    </Dialog>
   );
 }
 

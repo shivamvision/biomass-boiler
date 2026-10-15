@@ -7,7 +7,7 @@ import { IssueStatusBadge, PriorityBadge } from "@/components/IssueBadges";
 import { PageHeader } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/form";
-import { Card, EmptyState, LoadingBlock, Pagination } from "@/components/ui/primitives";
+import { Badge, Card, EmptyState, LoadingBlock, Pagination } from "@/components/ui/primitives";
 import { useAuth } from "@/context/AuthContext";
 import { useDebounced } from "@/hooks/useDebounced";
 import { ApiError, api } from "@/lib/api";
@@ -32,6 +32,7 @@ export function IssuesPage() {
   const statuses = params.getAll("status");
   const priority = params.get("priority") ?? "";
   const boilerModelId = params.get("boiler_model") ?? "";
+  const faultTypeId = params.get("fault_type") ?? "";
   const [searchInput, setSearchInput] = useState(params.get("q") ?? "");
   const search = useDebounced(searchInput, 300);
 
@@ -64,8 +65,13 @@ export function IssuesPage() {
     queryFn: () => api.listBoilerModels({ page_size: 200, sort: "name" }),
   });
 
+  const { data: faultTypes = [] } = useQuery({
+    queryKey: ["fault-types", "all"],
+    queryFn: () => api.listFaultTypes({ include_inactive: true }),
+  });
+
   const issuesQuery = useQuery({
-    queryKey: ["issues", { page, search, statuses, priority, boilerModelId }],
+    queryKey: ["issues", { page, search, statuses, priority, boilerModelId, faultTypeId }],
     queryFn: () =>
       api.listIssues({
         page,
@@ -74,13 +80,15 @@ export function IssuesPage() {
         status: statuses.length ? statuses : undefined,
         priority: priority || undefined,
         boiler_model_id: boilerModelId || undefined,
+        fault_type_id: faultTypeId || undefined,
       }),
     refetchInterval: 30_000,
   });
 
   const issues = issuesQuery.data?.items ?? [];
   const total = issuesQuery.data?.total ?? 0;
-  const activeFilters = [search, priority, boilerModelId].filter(Boolean).length + statuses.length;
+  const activeFilters =
+    [search, priority, boilerModelId, faultTypeId].filter(Boolean).length + statuses.length;
 
   return (
     <div className="space-y-6 p-6">
@@ -148,6 +156,18 @@ export function IssuesPage() {
               </option>
             ))}
           </Select>
+          <Select
+            className="w-48"
+            value={faultTypeId}
+            onChange={(e) => setParam("fault_type", e.target.value)}
+          >
+            <option value="">Any fault type</option>
+            {faultTypes.map((fault) => (
+              <option key={fault.id} value={fault.id}>
+                {fault.name}
+              </option>
+            ))}
+          </Select>
           {activeFilters > 0 && (
             <Button
               variant="ghost"
@@ -194,6 +214,7 @@ export function IssuesPage() {
               <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Issue</th>
+                  <th className="hidden px-2 py-2.5 font-medium xl:table-cell">Fault</th>
                   <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Boiler model</th>
                   <th className="px-2 py-2.5 font-medium">Priority</th>
                   <th className="px-2 py-2.5 font-medium">Status</th>
@@ -220,6 +241,23 @@ export function IssuesPage() {
                           </p>
                         )}
                       </Link>
+                    </td>
+                    <td className="hidden px-2 py-3 xl:table-cell">
+                      {issue.fault_type ? (
+                        <button
+                          onClick={() =>
+                            setParam(
+                              "fault_type",
+                              faultTypeId === issue.fault_type!.id ? "" : issue.fault_type!.id,
+                            )
+                          }
+                          title={`Filter by ${issue.fault_type.name}`}
+                        >
+                          <Badge variant="outline">{issue.fault_type.name}</Badge>
+                        </button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Not categorised</span>
+                      )}
                     </td>
                     <td className="hidden px-2 py-3 text-muted-foreground lg:table-cell">
                       {issue.boiler_model ? boilerModelLabel(issue.boiler_model) : "—"}

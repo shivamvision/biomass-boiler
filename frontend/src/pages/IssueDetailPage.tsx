@@ -30,9 +30,9 @@ import {
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError, api } from "@/lib/api";
+import { useCategoryMeta } from "@/hooks/useCategories";
 import {
   ASSISTANCE_METHOD_LABELS,
-  CATEGORY_LABELS,
   ISSUE_PRIORITY_LABELS,
   ISSUE_STATUS_LABELS,
   boilerModelLabel,
@@ -42,6 +42,7 @@ import type { IssueDetail, IssuePriority, IssueStatus } from "@/types";
 
 export function IssueDetailPage() {
   const { issueId = "" } = useParams();
+  const categoryMeta = useCategoryMeta();
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -208,7 +209,7 @@ export function IssueDetailPage() {
                         {doc.title}
                       </Link>
                       <p className="truncate text-xs text-muted-foreground">
-                        {CATEGORY_LABELS[doc.category]} · {doc.original_filename}
+                        {categoryMeta(doc.category).label} · {doc.original_filename}
                       </p>
                     </div>
                     {canEditLinks && (
@@ -242,6 +243,7 @@ export function IssueDetailPage() {
                 label="Boiler model"
                 value={issue.boiler_model ? boilerModelLabel(issue.boiler_model) : "—"}
               />
+              <Row label="Fault type" value={issue.fault_type?.name ?? "Not categorised"} />
               <Row label="Serial number" value={issue.serial_number ?? "—"} />
               <Row label="Site" value={issue.site_name ?? "—"} />
               <Row
@@ -299,20 +301,29 @@ function TriageCard({
   onUpdated: (issue: IssueDetail) => void;
 }) {
   const toast = useToast();
+  const queryClient = useQueryClient();
   const [status, setStatus] = useState<IssueStatus>(issue.status);
   const [priority, setPriority] = useState<IssuePriority>(issue.priority);
+  const [faultTypeId, setFaultTypeId] = useState(issue.fault_type?.id ?? "");
   const [notes, setNotes] = useState(issue.resolution_notes ?? "");
+
+  const { data: faultTypes = [] } = useQuery({
+    queryKey: ["fault-types"],
+    queryFn: () => api.listFaultTypes(),
+  });
 
   // Re-sync when the server copy changes (e.g. after saving).
   useEffect(() => {
     setStatus(issue.status);
     setPriority(issue.priority);
+    setFaultTypeId(issue.fault_type?.id ?? "");
     setNotes(issue.resolution_notes ?? "");
-  }, [issue.status, issue.priority, issue.resolution_notes]);
+  }, [issue.status, issue.priority, issue.fault_type?.id, issue.resolution_notes]);
 
   const dirty =
     status !== issue.status ||
     priority !== issue.priority ||
+    faultTypeId !== (issue.fault_type?.id ?? "") ||
     notes.trim() !== (issue.resolution_notes ?? "").trim();
 
   const save = useMutation({
@@ -320,11 +331,15 @@ function TriageCard({
       api.updateIssue(issue.id, {
         status,
         priority,
+        fault_type_id: faultTypeId || null,
         resolution_notes: notes.trim() || null,
       }),
     onSuccess: (updated) => {
       toast.success(`${updated.reference} updated`);
       onUpdated(updated);
+      // The dashboard's "most common faults" ranking changes with this.
+      queryClient.invalidateQueries({ queryKey: ["fault-stats"] });
+      queryClient.invalidateQueries({ queryKey: ["fault-types"] });
     },
     onError: (e) => toast.error("Could not save", asMessage(e)),
   });
@@ -363,6 +378,24 @@ function TriageCard({
             </Select>
           </Field>
         </div>
+        <Field
+          label="Fault type"
+          htmlFor="issue-fault-type"
+          hint="Drives “Most common faults” on the dashboard."
+        >
+          <Select
+            id="issue-fault-type"
+            value={faultTypeId}
+            onChange={(e) => setFaultTypeId(e.target.value)}
+          >
+            <option value="">Not categorised</option>
+            {faultTypes.map((fault) => (
+              <option key={fault.id} value={fault.id}>
+                {fault.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
         <Field label="Resolution notes" htmlFor="issue-notes">
           <Textarea
             id="issue-notes"

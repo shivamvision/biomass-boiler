@@ -14,6 +14,8 @@ import { DocumentCenterPage } from "@/pages/DocumentCenterPage";
 import { DocumentDetailPage } from "@/pages/DocumentDetailPage";
 import { IssueDetailPage } from "@/pages/IssueDetailPage";
 import { IssuesPage } from "@/pages/IssuesPage";
+import { KnowledgePage } from "@/pages/KnowledgePage";
+import { ListsSettingsPage } from "@/pages/ListsSettingsPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { SearchPage } from "@/pages/SearchPage";
 import { SupportSettingsPage } from "@/pages/SupportSettingsPage";
@@ -98,6 +100,22 @@ export default function App() {
                 element={
                   <RequireAuth adminOnly>
                     <UsersPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="ai-knowledge"
+                element={
+                  <RequireAuth adminOnly>
+                    <KnowledgePage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="settings/lists"
+                element={
+                  <RequireAuth adminOnly>
+                    <ListsSettingsPage />
                   </RequireAuth>
                 }
               />

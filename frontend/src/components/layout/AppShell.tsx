@@ -1,10 +1,12 @@
 import {
+  Brain,
   ClipboardList,
   Factory,
   FolderTree,
   Flame,
   LayoutDashboard,
   LifeBuoy,
+  ListChecks,
   LogOut,
   Menu,
   Moon,
@@ -26,7 +28,9 @@ const NAV = [
   { to: "/issues", label: "Issues", icon: ClipboardList, end: false },
   { to: "/search", label: "Search & Ask", icon: Search, end: false },
   { to: "/boiler-models", label: "Boiler Models", icon: Factory, end: false, adminOnly: true },
+  { to: "/ai-knowledge", label: "AI Knowledge", icon: Brain, end: false, adminOnly: true },
   { to: "/users", label: "Users", icon: Users, end: false, adminOnly: true },
+  { to: "/settings/lists", label: "Lists", icon: ListChecks, end: false, adminOnly: true },
   { to: "/settings/support", label: "Support", icon: LifeBuoy, end: false, adminOnly: true },
 ];
 

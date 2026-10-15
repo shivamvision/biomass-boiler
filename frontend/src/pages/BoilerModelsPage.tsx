@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   Flame,
@@ -49,6 +51,7 @@ export function BoilerModelsPage() {
 
   const page = Number(params.get("page") ?? 1);
   const active = params.get("active") ?? "";
+  const categoryId = params.get("category") ?? "";
   const [searchInput, setSearchInput] = useState(params.get("q") ?? "");
   const search = useDebounced(searchInput, 300);
 
@@ -64,14 +67,20 @@ export function BoilerModelsPage() {
   };
 
   const modelsQuery = useQuery({
-    queryKey: ["boiler-models", { page, search, active }],
+    queryKey: ["boiler-models", { page, search, active, categoryId }],
     queryFn: () =>
       api.listBoilerModels({
         page,
         page_size: PAGE_SIZE,
         search: search || undefined,
+        category_id: categoryId || undefined,
         is_active: active === "" ? undefined : active === "true",
       }),
+  });
+
+  const { data: boilerCategories = [] } = useQuery({
+    queryKey: ["boiler-categories"],
+    queryFn: api.listBoilerCategories,
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["boiler-models"] });
@@ -80,7 +89,7 @@ export function BoilerModelsPage() {
     mutationFn: (model: BoilerModel) =>
       api.updateBoilerModel(model.id, { is_active: !model.is_active }),
     onSuccess: (model) => {
-      toast.success(model.is_active ? "Model activated" : "Model deactivated");
+      toast.success(model.is_active ? "Model restored" : "Model archived");
       invalidate();
     },
     onError: (e) => toast.error("Could not update", asMessage(e)),
@@ -99,7 +108,7 @@ export function BoilerModelsPage() {
 
   const models = modelsQuery.data?.items ?? [];
   const total = modelsQuery.data?.total ?? 0;
-  const filtered = Boolean(search || active);
+  const filtered = Boolean(search || active || categoryId);
 
   return (
     <div className="space-y-6 p-6">
@@ -130,15 +139,27 @@ export function BoilerModelsPage() {
               }}
             />
           </div>
+          <Select
+            className="w-44"
+            value={categoryId}
+            onChange={(e) => setParam("category", e.target.value)}
+          >
+            <option value="">Any category</option>
+            {boilerCategories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name} ({category.model_count})
+              </option>
+            ))}
+          </Select>
           {isAdmin && (
             <Select
               className="w-40"
               value={active}
               onChange={(e) => setParam("active", e.target.value)}
             >
-              <option value="">Any state</option>
+              <option value="">Active & archived</option>
               <option value="true">Active</option>
-              <option value="false">Inactive</option>
+              <option value="false">Archived</option>
             </Select>
           )}
           {filtered && (
@@ -193,9 +214,10 @@ export function BoilerModelsPage() {
               <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Model</th>
-                  <th className="hidden px-2 py-2.5 font-medium md:table-cell">Manufacturer</th>
-                  <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Series</th>
-                  <th className="hidden px-2 py-2.5 font-medium md:table-cell">Fuel</th>
+                  <th className="hidden px-2 py-2.5 font-medium md:table-cell">Category</th>
+                  <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Manufacturer</th>
+                  <th className="hidden px-2 py-2.5 font-medium xl:table-cell">Series</th>
+                  <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Fuel</th>
                   <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Output</th>
                   <th className="px-2 py-2.5 font-medium">Documents</th>
                   <th className="px-2 py-2.5 font-medium">State</th>
@@ -230,13 +252,30 @@ export function BoilerModelsPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="hidden px-2 py-3 text-muted-foreground md:table-cell">
-                      {model.manufacturer ?? "—"}
+                    <td className="hidden px-2 py-3 md:table-cell">
+                      {model.category ? (
+                        <button
+                          onClick={() =>
+                            setParam(
+                              "category",
+                              categoryId === model.category!.id ? "" : model.category!.id,
+                            )
+                          }
+                          title={`Filter by ${model.category.name}`}
+                        >
+                          <Badge variant="outline">{model.category.name}</Badge>
+                        </button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                     <td className="hidden px-2 py-3 text-muted-foreground lg:table-cell">
+                      {model.manufacturer ?? "—"}
+                    </td>
+                    <td className="hidden px-2 py-3 text-muted-foreground xl:table-cell">
                       {model.series ?? "—"}
                     </td>
-                    <td className="hidden px-2 py-3 text-muted-foreground md:table-cell">
+                    <td className="hidden px-2 py-3 text-muted-foreground lg:table-cell">
                       {model.fuel_type ?? "—"}
                     </td>
                     <td className="hidden px-2 py-3 text-muted-foreground lg:table-cell">
@@ -255,15 +294,19 @@ export function BoilerModelsPage() {
                         <button
                           onClick={() => toggleActive.mutate(model)}
                           disabled={toggleActive.isPending}
-                          title={model.is_active ? "Click to deactivate" : "Click to activate"}
+                          title={
+                            model.is_active
+                              ? "Click to archive: hidden from engineers, history kept"
+                              : "Click to restore"
+                          }
                         >
                           <Badge variant={model.is_active ? "success" : "outline"}>
-                            {model.is_active ? "Active" : "Inactive"}
+                            {model.is_active ? "Active" : "Archived"}
                           </Badge>
                         </button>
                       ) : (
                         <Badge variant={model.is_active ? "success" : "outline"}>
-                          {model.is_active ? "Active" : "Inactive"}
+                          {model.is_active ? "Active" : "Archived"}
                         </Badge>
                       )}
                     </td>
@@ -277,6 +320,18 @@ export function BoilerModelsPage() {
                             aria-label={`Edit ${model.name}`}
                           >
                             <Pencil />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => toggleActive.mutate(model)}
+                            disabled={toggleActive.isPending}
+                            aria-label={
+                              model.is_active ? `Archive ${model.name}` : `Restore ${model.name}`
+                            }
+                            title={model.is_active ? "Archive" : "Restore"}
+                          >
+                            {model.is_active ? <Archive /> : <ArchiveRestore />}
                           </Button>
                           <Button
                             variant="ghost"
@@ -321,7 +376,7 @@ export function BoilerModelsPage() {
           <>
             <strong className="text-foreground">{deleting?.name}</strong> will be removed. Its{" "}
             {deleting?.document_count ?? 0} linked document(s) and any issues are kept, just
-            unlinked. Deactivating hides a model from the app without losing history.
+            unlinked. Archiving instead hides a model from engineers without losing history.
           </>
         }
       />
@@ -352,6 +407,7 @@ function BoilerModelDialog({
     manufacturer: model?.manufacturer ?? "",
     series: model?.series ?? "",
     fuel_type: model?.fuel_type ?? "",
+    category_id: model?.category?.id ?? "",
     output_min_kw: model?.output_min_kw != null ? String(model.output_min_kw) : "",
     output_max_kw: model?.output_max_kw != null ? String(model.output_max_kw) : "",
     description: model?.description ?? "",
@@ -365,6 +421,11 @@ function BoilerModelDialog({
   const { data: fuelTypes = [] } = useQuery({
     queryKey: ["fuel-types"],
     queryFn: api.listFuelTypes,
+  });
+
+  const { data: boilerCategories = [] } = useQuery({
+    queryKey: ["boiler-categories"],
+    queryFn: api.listBoilerCategories,
   });
 
   const set = (key: keyof typeof form) => (value: string | boolean) =>
@@ -393,6 +454,7 @@ function BoilerModelDialog({
         manufacturer: blankToNull(form.manufacturer),
         series: blankToNull(form.series),
         fuel_type: blankToNull(form.fuel_type),
+        category_id: form.category_id || null,
         output_min_kw: outputMin,
         output_max_kw: outputMax,
         description: blankToNull(form.description),
@@ -424,6 +486,7 @@ function BoilerModelDialog({
       if (photoError) toast.error("The photo could not be saved", asMessage(photoError));
       queryClient.invalidateQueries({ queryKey: ["boiler-models"] });
       queryClient.invalidateQueries({ queryKey: ["fuel-types"] });
+      queryClient.invalidateQueries({ queryKey: ["boiler-categories"] });
       onClose();
     },
     onError: (e) => toast.error("Could not save", asMessage(e)),
@@ -512,6 +575,24 @@ function BoilerModelDialog({
               ))}
             </datalist>
           </Field>
+          <Field
+            label="Category"
+            htmlFor="bm-category"
+            hint="Groups the catalogue in the app. Manage the list in Settings → Lists."
+          >
+            <Select
+              id="bm-category"
+              value={form.category_id}
+              onChange={(e) => set("category_id")(e.target.value)}
+            >
+              <option value="">Uncategorised</option>
+              {boilerCategories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field
               label="Output from (kW)"
@@ -571,7 +652,7 @@ function BoilerModelDialog({
 
         <SpecificationsEditor rows={specs} onChange={setSpecs} />
         <Checkbox
-          label="Active — visible to engineers in the mobile app"
+          label="Active — visible to engineers in the mobile app. Unchecking archives it."
           checked={form.is_active}
           onChange={(e) => set("is_active")(e.target.checked)}
         />

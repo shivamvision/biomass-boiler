@@ -1,7 +1,8 @@
 import { FileText, Flame, Image as ImageIcon } from "lucide-react";
 
 import { useApiImage } from "@/hooks/useApiImage";
-import { categoryBadgeClass, CATEGORY_LABELS, isImageDocument } from "@/lib/labels";
+import { useCategoryMeta } from "@/hooks/useCategories";
+import { isImageDocument } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { DocumentRecord } from "@/types";
 
@@ -57,14 +58,15 @@ export function BoilerModelPhoto({
 }
 
 export function CategoryBadge({ category }: { category: DocumentRecord["category"] }) {
+  const meta = useCategoryMeta()(category);
   return (
     <span
       className={cn(
         "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        categoryBadgeClass(category),
+        meta.badgeClass,
       )}
     >
-      {CATEGORY_LABELS[category] ?? category}
+      {meta.label}
     </span>
   );
 }
