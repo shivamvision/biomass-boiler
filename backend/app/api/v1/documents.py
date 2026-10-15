@@ -24,22 +24,25 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import AdminUser, CurrentUser, DbSession, Pagination
 from app.models.boiler import BoilerModel, document_boiler_models
 from app.models.document import (
+    IMAGE_CATEGORY,
+    OTHER_CATEGORY,
     Collection,
     Document,
-    DocumentCategory,
     DocumentChunk,
     DocumentStatus,
+    DocumentVersion,
     DocumentView,
 )
+from app.models.taxonomy import DocumentCategoryRecord
 from app.models.user import UserRole
 from app.schemas.common import Message, Page
 from app.schemas.document import (
-    CATEGORY_LABELS,
     CategoryCount,
     ChunkRead,
     DocumentDetail,
     DocumentRead,
     DocumentUpdate,
+    DocumentVersionRead,
     RecentlyViewed,
     SearchHit,
     UploadResponse,
@@ -58,6 +61,22 @@ DOCUMENT_LOADS = (
     selectinload(Document.collection),
     selectinload(Document.boiler_models),
 )
+
+
+async def _valid_category(db, slug: str | None, *, fallback: str) -> str:
+    """Resolve a category slug against the admin-managed list."""
+    if not slug:
+        return fallback
+    exists = (
+        await db.execute(
+            select(DocumentCategoryRecord.slug).where(DocumentCategoryRecord.slug == slug)
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown document category '{slug}'"
+        )
+    return exists
 
 
 async def _load_boiler_models(db, ids: list[uuid.UUID]) -> list[BoilerModel]:
@@ -114,7 +133,7 @@ async def list_documents(
     uploader_id: uuid.UUID | None = None,
     extension: str | None = None,
     tag: list[str] | None = Query(None),
-    category: DocumentCategory | None = None,
+    category: str | None = None,
     boiler_model_id: uuid.UUID | None = None,
     include_general: bool = Query(
         False, description="With boiler_model_id, also include documents linked to no model"
@@ -207,9 +226,24 @@ async def list_categories(
     if boiler_model_id is not None:
         stmt = stmt.where(for_boiler_model(boiler_model_id))
     counts = dict((await db.execute(stmt)).all())
+
+    categories = (
+        await db.execute(
+            select(DocumentCategoryRecord).order_by(
+                DocumentCategoryRecord.position, DocumentCategoryRecord.name
+            )
+        )
+    ).scalars()
     return [
-        CategoryCount(value=category, label=label, count=counts.get(category, 0))
-        for category, label in CATEGORY_LABELS.items()
+        CategoryCount(
+            value=category.slug,
+            label=category.name,
+            count=counts.get(category.slug, 0),
+            icon=category.icon,
+            color=category.color,
+            position=category.position,
+        )
+        for category in categories
     ]
 
 
@@ -247,8 +281,8 @@ async def upload_documents(
     collection_id: uuid.UUID | None = Form(None),
     tags: str | None = Form(None, description="Comma-separated"),
     description: str | None = Form(None),
-    category: DocumentCategory | None = Form(
-        None, description="Omit to file images under Images and everything else under Other"
+    category: str | None = Form(
+        None, description="Omit to file images under Image and everything else under Other"
     ),
     boiler_model_ids: str | None = Form(None, description="Comma-separated boiler model ids"),
 ) -> UploadResponse:
@@ -267,6 +301,7 @@ async def upload_documents(
             detail="boiler_model_ids must be comma-separated UUIDs",
         ) from None
     boiler_models = await _load_boiler_models(db, parsed_model_ids)
+    chosen_category = await _valid_category(db, category, fallback="")
 
     if collection_id is not None:
         exists = (
@@ -330,12 +365,8 @@ async def upload_documents(
             title=Path(filename).stem[:500] or filename,
             description=description,
             tags=parsed_tags,
-            category=category
-            or (
-                DocumentCategory.IMAGE
-                if extension in IMAGE_EXTENSIONS
-                else DocumentCategory.OTHER
-            ),
+            category=chosen_category
+            or (IMAGE_CATEGORY if extension in IMAGE_EXTENSIONS else OTHER_CATEGORY),
             original_filename=filename[:500],
             storage_key=stored.storage_key,
             content_type=upload.content_type or UPLOADABLE_EXTENSIONS[extension],
@@ -421,8 +452,11 @@ async def update_document(
     model_ids = data.pop("boiler_model_ids", None)
     if model_ids is not None:
         document.boiler_models = await _load_boiler_models(db, model_ids)
-    if "category" in data and data["category"] is None:
-        data.pop("category")  # the column is required; null means "leave as is"
+    if "category" in data:
+        if data["category"] is None:
+            data.pop("category")  # the column is required; null means "leave as is"
+        else:
+            data["category"] = await _valid_category(db, data["category"], fallback=OTHER_CATEGORY)
     if "tags" in data and data["tags"] is not None:
         data["tags"] = _split_tags(",".join(data["tags"]))
     if data.get("collection_id") is not None:
@@ -558,6 +592,137 @@ async def reprocess_document(
     return Message(detail="Re-indexing has been queued")
 
 
+@router.get("/{document_id}/versions", response_model=list[DocumentVersionRead])
+async def list_versions(
+    document_id: uuid.UUID, db: DbSession, _: CurrentUser
+) -> list[DocumentVersionRead]:
+    await _get_document(db, document_id)
+    versions = (
+        await db.execute(
+            select(DocumentVersion)
+            .options(selectinload(DocumentVersion.replaced_by))
+            .where(DocumentVersion.document_id == document_id)
+            .order_by(DocumentVersion.version.desc())
+        )
+    ).scalars()
+    return [DocumentVersionRead.model_validate(v) for v in versions]
+
+
+@router.post(
+    "/{document_id}/versions", response_model=DocumentDetail, status_code=status.HTTP_201_CREATED
+)
+async def upload_new_version(
+    document_id: uuid.UUID,
+    db: DbSession,
+    user: CurrentUser,
+    file: UploadFile = File(..., description="The replacement file"),
+    note: str | None = Form(None, description="What changed in this revision"),
+) -> DocumentDetail:
+    """Replace a document's file, keeping the old one in its version history.
+
+    Title, category, tags and model links stay as they are, and the new file is
+    re-indexed so the assistant only ever quotes the current revision.
+    """
+    document = await _get_document(db, document_id)
+    if not _may_modify(user, document):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only replace documents you uploaded",
+        )
+
+    filename = file.filename or "untitled"
+    extension = Path(filename).suffix.lstrip(".").lower()
+    if extension not in UPLOADABLE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported type '.{extension or '?'}'. Allowed: "
+            + ", ".join(sorted(UPLOADABLE_EXTENSIONS)),
+        )
+
+    try:
+        stored = await asyncio.to_thread(storage.save, file.file, extension)
+    except StorageError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        await file.close()
+
+    if stored.checksum_sha256 == document.checksum_sha256:
+        storage.delete(stored.storage_key)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That file is identical to the current version",
+        )
+
+    # Archive what is being replaced, then point the document at the new file.
+    db.add(
+        DocumentVersion(
+            document_id=document.id,
+            version=document.version,
+            original_filename=document.original_filename,
+            storage_key=document.storage_key,
+            content_type=document.content_type,
+            extension=document.extension,
+            size_bytes=document.size_bytes,
+            checksum_sha256=document.checksum_sha256,
+            page_count=document.page_count,
+            note=(note or None) and note.strip()[:300],
+            replaced_by_id=user.id,
+        )
+    )
+    document.version += 1
+    document.original_filename = filename[:500]
+    document.storage_key = stored.storage_key
+    document.content_type = file.content_type or UPLOADABLE_EXTENSIONS[extension]
+    document.extension = extension
+    document.size_bytes = stored.size_bytes
+    document.checksum_sha256 = stored.checksum_sha256
+    document.page_count = None
+    document.status = DocumentStatus.PENDING
+    document.error_message = None
+    document.processed_at = None
+    await db.commit()
+
+    notify_new_documents()
+    db.expire(document)
+    detail = DocumentDetail.model_validate(await _get_document(db, document_id))
+    return detail
+
+
+@router.get("/{document_id}/versions/{version_id}/download")
+async def download_version(
+    document_id: uuid.UUID, version_id: uuid.UUID, db: DbSession, _: CurrentUser
+):
+    version = (
+        await db.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.id == version_id, DocumentVersion.document_id == document_id
+            )
+        )
+    ).scalar_one_or_none()
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+    try:
+        path = storage.absolute_path(version.storage_key)
+    except StorageError as exc:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(exc)) from exc
+    return FileResponse(
+        path, filename=version.original_filename, media_type=version.content_type
+    )
+
+
+@router.post("/reindex-all", response_model=Message)
+async def reindex_all(db: DbSession, _: AdminUser) -> Message:
+    """Requeue every indexable document; used by AI Knowledge Management."""
+    result = await db.execute(
+        Document.__table__.update()
+        .where(Document.status.in_([DocumentStatus.READY, DocumentStatus.FAILED]))
+        .values(status=DocumentStatus.PENDING, error_message=None)
+    )
+    await db.commit()
+    notify_new_documents()
+    return Message(detail=f"{result.rowcount or 0} document(s) queued for re-indexing")
+
+
 @router.delete("/{document_id}", response_model=Message)
 async def delete_document(
     document_id: uuid.UUID, db: DbSession, user: CurrentUser
@@ -570,7 +735,18 @@ async def delete_document(
         )
 
     keys = [k for k in (document.storage_key, document.thumbnail_key) if k]
-    await db.delete(document)  # chunks cascade
+    keys += (
+        (
+            await db.execute(
+                select(DocumentVersion.storage_key).where(
+                    DocumentVersion.document_id == document_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await db.delete(document)  # chunks and versions cascade
     await db.commit()
     for key in keys:
         storage.delete(key)
@@ -597,6 +773,17 @@ async def bulk_delete(
         ).scalars()
     )
     keys = [k for d in documents for k in (d.storage_key, d.thumbnail_key) if k]
+    keys += (
+        (
+            await db.execute(
+                select(DocumentVersion.storage_key).where(
+                    DocumentVersion.document_id.in_(document_ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     for document in documents:
         await db.delete(document)
     await db.commit()

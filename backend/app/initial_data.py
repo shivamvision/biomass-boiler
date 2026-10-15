@@ -79,11 +79,44 @@ async def create_default_collections() -> None:
             logger.info("Created %d default collection(s)", created)
 
 
+async def seed_taxonomy() -> None:
+    """Document categories, fault types and boiler categories ship with defaults.
+
+    Administrators can rename, reorder and extend them afterwards; re-running
+    only adds rows that are missing, so local edits survive.
+    """
+    from app.models.taxonomy import (
+        DEFAULT_BOILER_CATEGORIES,
+        DEFAULT_DOCUMENT_CATEGORIES,
+        DEFAULT_FAULT_TYPES,
+        BoilerCategory,
+        DocumentCategoryRecord,
+        FaultType,
+    )
+
+    async with AsyncSessionLocal() as db:
+        created = 0
+        for model, defaults in (
+            (DocumentCategoryRecord, DEFAULT_DOCUMENT_CATEGORIES),
+            (FaultType, DEFAULT_FAULT_TYPES),
+            (BoilerCategory, DEFAULT_BOILER_CATEGORIES),
+        ):
+            existing = set((await db.execute(select(model.slug))).scalars().all())
+            for row in defaults:
+                if row["slug"] not in existing:
+                    db.add(model(**row))
+                    created += 1
+        await db.commit()
+        if created:
+            logger.info("Seeded %d taxonomy row(s)", created)
+
+
 async def main() -> None:
     settings.storage_path.mkdir(parents=True, exist_ok=True)
     await create_schema()
     await create_first_admin()
     await create_default_collections()
+    await seed_taxonomy()
     await engine.dispose()
     logger.info("Bootstrap complete.")
 

@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from app.models.boiler import BoilerModel
     from app.models.conversation import Conversation
     from app.models.document import Document
+    from app.models.taxonomy import FaultType
     from app.models.user import User
 
 
@@ -103,11 +104,16 @@ class Issue(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     boiler_model_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("boiler_models.id", ondelete="SET NULL"), index=True
     )
+    # What went wrong; powers the dashboard's "Most common faults".
+    fault_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("fault_types.id", ondelete="SET NULL"), index=True
+    )
     reported_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
 
     boiler_model: Mapped["BoilerModel | None"] = relationship()
+    fault_type: Mapped["FaultType | None"] = relationship()
     reporter: Mapped["User | None"] = relationship()
     documents: Mapped[list["Document"]] = relationship(secondary=issue_documents)
     conversations: Mapped[list["Conversation"]] = relationship(back_populates="issue")

@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.issue import AssistanceMethod, IssuePriority, IssueStatus
 from app.schemas.document import BoilerModelBrief, DocumentRead, UploaderBrief
+from app.schemas.taxonomy import FaultTypeBrief
 
 
 class IssueCreate(BaseModel):
@@ -12,6 +13,7 @@ class IssueCreate(BaseModel):
     description: str = Field(min_length=1, max_length=10_000)
     priority: IssuePriority = IssuePriority.MEDIUM
     boiler_model_id: uuid.UUID | None = None
+    fault_type_id: uuid.UUID | None = None
     serial_number: str | None = Field(default=None, max_length=120)
     site_name: str | None = Field(default=None, max_length=200)
     assistance_method: AssistanceMethod | None = Field(
@@ -28,6 +30,7 @@ class IssueUpdate(BaseModel):
     status: IssueStatus | None = None
     priority: IssuePriority | None = None
     boiler_model_id: uuid.UUID | None = None
+    fault_type_id: uuid.UUID | None = None
     serial_number: str | None = Field(default=None, max_length=120)
     site_name: str | None = Field(default=None, max_length=200)
     assistance_method: AssistanceMethod | None = None
@@ -52,6 +55,7 @@ class IssueRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     boiler_model: BoilerModelBrief | None = None
+    fault_type: FaultTypeBrief | None = None
     reporter: UploaderBrief | None = None
 
 

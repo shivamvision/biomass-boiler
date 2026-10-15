@@ -13,6 +13,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from app.models.document import Document
+    from app.models.taxonomy import BoilerCategory
 
 
 # Feature badges on a model's page. The app owns the icon and translated label
@@ -59,6 +60,9 @@ class BoilerModel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     model_number: Mapped[str | None] = mapped_column(String(120), index=True)
     series: Mapped[str | None] = mapped_column(String(120))
     fuel_type: Mapped[str | None] = mapped_column(String(80))
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("boiler_categories.id", ondelete="SET NULL"), index=True
+    )
     output_min_kw: Mapped[float | None] = mapped_column(Float)
     output_max_kw: Mapped[float | None] = mapped_column(Float)
     description: Mapped[str | None] = mapped_column(Text)
@@ -79,6 +83,7 @@ class BoilerModel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     documents: Mapped[list["Document"]] = relationship(
         secondary=document_boiler_models, back_populates="boiler_models"
     )
+    category: Mapped["BoilerCategory | None"] = relationship(back_populates="models")
 
     @property
     def image_url(self) -> str | None:

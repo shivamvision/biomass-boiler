@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.document import CategoryCount, DocumentRead
 from app.schemas.issue import IssueRead
+from app.schemas.taxonomy import BoilerCategoryBrief
 
 # Mirrors app.models.boiler.BOILER_FEATURES; a Literal so the OpenAPI schema lists them.
 BoilerFeature = Literal[
@@ -36,6 +37,7 @@ class _OutputRange(BaseModel):
 
 class BoilerModelBase(_OutputRange):
     name: str = Field(min_length=1, max_length=200)
+    category_id: uuid.UUID | None = None
     manufacturer: str | None = Field(default=None, max_length=200)
     model_number: str | None = Field(default=None, max_length=120)
     series: str | None = Field(default=None, max_length=120)
@@ -54,6 +56,7 @@ class BoilerModelCreate(BoilerModelBase):
 
 class BoilerModelUpdate(_OutputRange):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    category_id: uuid.UUID | None = None
     manufacturer: str | None = Field(default=None, max_length=200)
     model_number: str | None = Field(default=None, max_length=120)
     series: str | None = Field(default=None, max_length=120)
@@ -71,6 +74,7 @@ class BoilerModelRead(BoilerModelBase):
 
     id: uuid.UUID
     slug: str
+    category: BoilerCategoryBrief | None = None
     image_url: str | None = None
     created_at: datetime
     updated_at: datetime

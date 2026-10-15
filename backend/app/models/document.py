@@ -38,18 +38,11 @@ class DocumentStatus(str, enum.Enum):
     FAILED = "failed"          # see error_message
 
 
-class DocumentCategory(str, enum.Enum):
-    """The documentation library's filters, as shown in the mobile app."""
-
-    INSTALLATION = "installation"
-    OPERATION = "operation"
-    TROUBLESHOOTING = "troubleshooting"
-    MAINTENANCE = "maintenance"
-    USER_MANUAL = "user_manual"
-    SERVICE_MANUAL = "service_manual"
-    WIRING_DIAGRAM = "wiring_diagram"
-    IMAGE = "image"
-    OTHER = "other"
+# Category slugs are rows in `document_categories` (admin-managed), not an enum.
+# These two are relied on by code: uploads fall back to OTHER, and image files
+# are filed under IMAGE unless the uploader says otherwise.
+OTHER_CATEGORY = "other"
+IMAGE_CATEGORY = "image"
 
 
 class Collection(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -75,16 +68,11 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list[str]] = mapped_column(ARRAY(String(60)), default=list, nullable=False)
-    category: Mapped[DocumentCategory] = mapped_column(
-        Enum(
-            DocumentCategory,
-            name="document_category",
-            native_enum=False,
-            length=40,
-            values_callable=lambda enum: [m.value for m in enum],
-        ),
-        default=DocumentCategory.OTHER,
-        server_default=DocumentCategory.OTHER.value,
+    category: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("document_categories.slug", ondelete="RESTRICT", onupdate="CASCADE"),
+        default=OTHER_CATEGORY,
+        server_default=OTHER_CATEGORY,
         nullable=False,
         index=True,
     )
@@ -121,6 +109,9 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # WebP cover (PDF page 1, or the image itself). Optional: generation failures
     # never fail ingestion.
     thumbnail_key: Mapped[str | None] = mapped_column(String(700))
+    # Bumped each time a new file replaces this one; previous files live on in
+    # `document_versions` and stay downloadable.
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
 
     # --- ownership ---
     uploaded_by_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -140,6 +131,12 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     chunks: Mapped[list["DocumentChunk"]] = relationship(
         back_populates="document", cascade="all, delete-orphan", passive_deletes=True
     )
+    versions: Mapped[list["DocumentVersion"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DocumentVersion.version.desc()",
+    )
 
     __table_args__ = (
         Index("ix_documents_status_created", "status", "created_at"),
@@ -151,6 +148,42 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             return None
         version = int(self.processed_at.timestamp()) if self.processed_at else 0
         return f"{settings.API_V1_PREFIX}/documents/{self.id}/thumbnail?v={version}"
+
+
+class DocumentVersion(Base, UUIDPrimaryKeyMixin):
+    """A superseded file of a document, kept so old revisions stay downloadable.
+
+    Only the current file is indexed for the AI, so the assistant never quotes a
+    manual that has been replaced.
+    """
+
+    __tablename__ = "document_versions"
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(500), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(700), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(160), nullable=False)
+    extension: Mapped[str] = mapped_column(String(20), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(300))
+    replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    replaced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    document: Mapped["Document"] = relationship(back_populates="versions")
+    replaced_by: Mapped["User | None"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("document_id", "version", name="uq_document_version"),
+    )
 
 
 class DocumentView(Base, UUIDPrimaryKeyMixin):

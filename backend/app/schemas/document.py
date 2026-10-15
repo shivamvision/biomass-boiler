@@ -3,19 +3,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.document import DocumentCategory, DocumentStatus
+from app.models.document import DocumentStatus
 
-CATEGORY_LABELS: dict[DocumentCategory, str] = {
-    DocumentCategory.INSTALLATION: "Installation",
-    DocumentCategory.OPERATION: "Operation",
-    DocumentCategory.TROUBLESHOOTING: "Troubleshooting",
-    DocumentCategory.MAINTENANCE: "Maintenance",
-    DocumentCategory.USER_MANUAL: "User Manual",
-    DocumentCategory.SERVICE_MANUAL: "Service Manual",
-    DocumentCategory.WIRING_DIAGRAM: "Wiring Diagram",
-    DocumentCategory.IMAGE: "Image",
-    DocumentCategory.OTHER: "Other",
-}
+# A category is the `slug` of a row in `document_categories` (admin-managed).
+DocumentCategory = str
 
 
 # --------------------------------------------------------------------------- #
@@ -92,6 +83,7 @@ class DocumentRead(BaseModel):
     embedding_model: str | None
     processed_at: datetime | None
     thumbnail_url: str | None = None
+    version: int = 1
     created_at: datetime
     updated_at: datetime
     uploader: UploaderBrief | None = None
@@ -115,9 +107,31 @@ class DocumentUpdate(BaseModel):
 
 
 class CategoryCount(BaseModel):
-    value: DocumentCategory
+    """A library shelf plus how many documents sit on it."""
+
+    value: str
     label: str
     count: int
+    icon: str | None = None
+    color: str | None = None
+    position: int = 100
+
+
+class DocumentVersionRead(BaseModel):
+    """A superseded file. Still downloadable; never used by the AI."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    version: int
+    original_filename: str
+    extension: str
+    content_type: str
+    size_bytes: int
+    page_count: int | None
+    note: str | None
+    replaced_at: datetime
+    replaced_by: UploaderBrief | None = None
 
 
 class RecentlyViewed(BaseModel):
@@ -202,3 +216,8 @@ class DocumentStats(BaseModel):
     by_extension: dict[str, int]
     total_users: int
     active_users: int
+    # Engineers (role `user`) as opposed to administrators.
+    technicians: int = 0
+    active_technicians: int = 0
+    administrators: int = 0
+    boiler_models: int = 0

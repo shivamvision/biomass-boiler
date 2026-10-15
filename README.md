@@ -119,6 +119,11 @@ filters: `installation_manual` and `assembly_guide` become `installation`,
 `technical_bulletin` becomes `service_manual`. Review re-categorised documents
 in the Document Centre afterwards.
 
+Revision `20261015_0004` turns document categories, fault types and boiler
+categories into admin-managed tables, seeded with sensible defaults (including
+Technical Manual, Service Bulletin and Parts Image), and adds document version
+history. Categories are edited under **Settings → Lists** in the admin panel.
+
 Documents indexed before cover thumbnails existed get them with:
 
 ```bash
@@ -243,7 +248,12 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | POST | `/api/v1/documents/upload` | Multi-file multipart |
 | GET | `/api/v1/documents/tags` | Distinct tags |
 | GET | `/api/v1/documents/supported-types` | |
-| GET | `/api/v1/documents/categories` | Library shelves with counts |
+| GET | `/api/v1/documents/categories` | Library shelves with counts, icon and colour |
+| GET/POST | `/api/v1/document-categories`, `/fault-types`, `/boiler-categories` | Admin-managed lists (read: any user, write: admin) |
+| PATCH/DELETE | `/api/v1/document-categories/{id}` etc. | Deleting a document category moves its documents to Other |
+| GET/POST | `/api/v1/documents/{id}/versions` | Version history / upload a replacement file |
+| GET | `/api/v1/documents/{id}/versions/{version_id}/download` | A superseded file |
+| POST | `/api/v1/documents/reindex-all` | Requeue every document — admin |
 | GET | `/api/v1/documents/recently-viewed` | Current user's recently opened documents |
 | GET/PATCH/DELETE | `/api/v1/documents/{id}` | |
 | POST | `/api/v1/documents/{id}/view` | Record an open (mobile) |
@@ -270,6 +280,8 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | POST | `/api/v1/ask` | Grounded answer with numbered citations |
 | GET | `/api/v1/ai/providers` | Active provider configuration |
 | GET | `/api/v1/stats`, `/stats/recent-documents`, `/stats/storage`, `/stats/issues` | Dashboard |
+| GET | `/api/v1/stats/faults` | Most common faults (admin), with a day window and model filter |
+| GET | `/api/v1/stats/knowledge` | What the AI can answer from: indexing state, coverage, failures — admin |
 | GET | `/health` | Liveness + DB + provider config |
 
 ---

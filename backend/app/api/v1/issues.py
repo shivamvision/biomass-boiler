@@ -21,6 +21,7 @@ from app.models.issue import (
     IssueStatus,
     parse_reference,
 )
+from app.models.taxonomy import FaultType
 from app.models.user import User, UserRole
 from app.services.notifications import notify_issue_changed, notify_issue_created
 from app.schemas.common import Message, Page
@@ -36,7 +37,11 @@ from app.schemas.issue import (
 
 router = APIRouter(prefix="/issues", tags=["issues"])
 
-_ISSUE_LOADS = (selectinload(Issue.boiler_model), selectinload(Issue.reporter))
+_ISSUE_LOADS = (
+    selectinload(Issue.boiler_model),
+    selectinload(Issue.fault_type),
+    selectinload(Issue.reporter),
+)
 _CLOSED_STATES = {IssueStatus.RESOLVED, IssueStatus.CLOSED}
 
 
@@ -68,6 +73,13 @@ async def _ensure_boiler_model(db, model_id: uuid.UUID | None) -> None:
         await db.execute(select(BoilerModel.id).where(BoilerModel.id == model_id))
     ).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Boiler model not found")
+
+
+async def _ensure_fault_type(db, fault_type_id: uuid.UUID | None) -> None:
+    if fault_type_id is None:
+        return
+    if await db.get(FaultType, fault_type_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fault type not found")
 
 
 def issue_search_filter(term: str):
@@ -113,6 +125,7 @@ async def list_issues(
     status_filter: list[IssueStatus] | None = Query(None, alias="status"),
     priority: IssuePriority | None = None,
     boiler_model_id: uuid.UUID | None = None,
+    fault_type_id: uuid.UUID | None = None,
     reported_by_id: uuid.UUID | None = Query(None, description="Admins only"),
     mine: bool = Query(False, description="Only issues I reported (always true for non-admins)"),
     sort: str = Query("created_at", pattern="^(created_at|updated_at|priority|number)$"),
@@ -132,6 +145,8 @@ async def list_issues(
         filters.append(Issue.priority == priority)
     if boiler_model_id is not None:
         filters.append(Issue.boiler_model_id == boiler_model_id)
+    if fault_type_id is not None:
+        filters.append(Issue.fault_type_id == fault_type_id)
 
     total = (
         await db.execute(select(func.count()).select_from(Issue).where(*filters))
@@ -174,6 +189,7 @@ async def list_issues(
 @router.post("", response_model=IssueDetail, status_code=status.HTTP_201_CREATED)
 async def create_issue(payload: IssueCreate, db: DbSession, user: CurrentUser) -> IssueDetail:
     await _ensure_boiler_model(db, payload.boiler_model_id)
+    await _ensure_fault_type(db, payload.fault_type_id)
     data = payload.model_dump(exclude={"conversation_ids", "document_ids"})
     data["title"] = data["title"].strip()
 
@@ -241,6 +257,8 @@ async def update_issue(
             data.pop(required)
     if "boiler_model_id" in data:
         await _ensure_boiler_model(db, data["boiler_model_id"])
+    if "fault_type_id" in data:
+        await _ensure_fault_type(db, data["fault_type_id"])
 
     new_status = data.get("status")
     status_changed = new_status is not None and new_status != issue.status

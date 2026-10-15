@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Query
 from sqlalchemy import func, select
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import AdminUser, CurrentUser, DbSession
 from app.api.v1.documents import DOCUMENT_LOADS
-from app.models.document import Document, DocumentChunk
+from app.models.boiler import BoilerModel, document_boiler_models
+from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.models.issue import Issue, IssueStatus
+from app.models.taxonomy import DocumentCategoryRecord, FaultType
 from app.models.user import User, UserRole
-from app.schemas.document import DocumentRead, DocumentStats
+from app.schemas.document import CategoryCount, DocumentRead, DocumentStats
 from app.schemas.issue import IssueStats
+from app.schemas.stats import FailedDocument, FaultCount, FaultStats, KnowledgeStats
 from app.services.storage import storage
 
 router = APIRouter(tags=["dashboard"])
@@ -52,6 +58,21 @@ async def dashboard_stats(db: DbSession, _: CurrentUser) -> DocumentStats:
             select(func.count()).select_from(User).where(User.is_active.is_(True))
         )
     ).scalar_one()
+    technicians = (
+        await db.execute(
+            select(func.count()).select_from(User).where(User.role == UserRole.USER)
+        )
+    ).scalar_one()
+    active_technicians = (
+        await db.execute(
+            select(func.count())
+            .select_from(User)
+            .where(User.role == UserRole.USER, User.is_active.is_(True))
+        )
+    ).scalar_one()
+    boiler_models = (
+        await db.execute(select(func.count()).select_from(BoilerModel))
+    ).scalar_one()
 
     return DocumentStats(
         total_documents=total_documents,
@@ -61,6 +82,166 @@ async def dashboard_stats(db: DbSession, _: CurrentUser) -> DocumentStats:
         by_extension=by_extension,
         total_users=total_users,
         active_users=active_users,
+        technicians=technicians,
+        active_technicians=active_technicians,
+        administrators=total_users - technicians,
+        boiler_models=boiler_models,
+    )
+
+
+@router.get("/stats/faults", response_model=FaultStats)
+async def fault_stats(
+    db: DbSession,
+    _: AdminUser,
+    days: int | None = Query(None, ge=1, le=3650, description="Only cases raised in this window"),
+    boiler_model_id: uuid.UUID | None = None,
+    limit: int = Query(8, ge=1, le=50),
+) -> FaultStats:
+    """Most common faults, for the admin dashboard."""
+    filters = []
+    if days is not None:
+        filters.append(Issue.created_at >= datetime.now(timezone.utc) - timedelta(days=days))
+    if boiler_model_id is not None:
+        filters.append(Issue.boiler_model_id == boiler_model_id)
+
+    open_states = (IssueStatus.OPEN, IssueStatus.IN_PROGRESS)
+    rows = (
+        await db.execute(
+            select(
+                Issue.fault_type_id,
+                FaultType.slug,
+                FaultType.name,
+                func.count().label("total"),
+                func.count().filter(Issue.status.in_(open_states)).label("open"),
+            )
+            .join(FaultType, FaultType.id == Issue.fault_type_id, isouter=True)
+            .where(*filters)
+            .group_by(Issue.fault_type_id, FaultType.slug, FaultType.name)
+            .order_by(func.count().desc())
+        )
+    ).all()
+
+    items = [
+        FaultCount(
+            fault_type_id=fault_type_id,
+            slug=slug,
+            name=name or "Not categorised",
+            count=total,
+            open_count=open_count,
+        )
+        for fault_type_id, slug, name, total, open_count in rows
+    ]
+    categorised = sum(i.count for i in items if i.fault_type_id is not None)
+    uncategorised = sum(i.count for i in items if i.fault_type_id is None)
+    return FaultStats(
+        total_cases=categorised + uncategorised,
+        categorised=categorised,
+        uncategorised=uncategorised,
+        period_days=days,
+        items=items[:limit],
+    )
+
+
+@router.get("/stats/knowledge", response_model=KnowledgeStats)
+async def knowledge_stats(db: DbSession, _: AdminUser) -> KnowledgeStats:
+    """What the AI can answer from: coverage, indexing state and failures."""
+    by_status = {
+        str(getattr(row[0], "value", row[0])): row[1]
+        for row in (
+            await db.execute(select(Document.status, func.count()).group_by(Document.status))
+        ).all()
+    }
+    total_documents = sum(by_status.values())
+    chunks = (await db.execute(select(func.count()).select_from(DocumentChunk))).scalar_one()
+    # Ready but with no chunks: images and anything else with no text layer.
+    not_indexable = (
+        await db.execute(
+            select(func.count())
+            .select_from(Document)
+            .where(Document.status == DocumentStatus.READY, Document.chunk_count == 0)
+        )
+    ).scalar_one()
+    embedding_models = [
+        row[0]
+        for row in (
+            await db.execute(
+                select(Document.embedding_model)
+                .where(Document.embedding_model.is_not(None))
+                .distinct()
+            )
+        ).all()
+    ]
+    last_indexed_at = (
+        await db.execute(select(func.max(Document.processed_at)))
+    ).scalar_one_or_none()
+
+    counts = dict(
+        (
+            await db.execute(
+                select(Document.category, func.count())
+                .where(Document.status == DocumentStatus.READY)
+                .group_by(Document.category)
+            )
+        ).all()
+    )
+    shelves = (
+        await db.execute(
+            select(DocumentCategoryRecord).order_by(
+                DocumentCategoryRecord.position, DocumentCategoryRecord.name
+            )
+        )
+    ).scalars()
+    by_category = [
+        CategoryCount(
+            value=shelf.slug,
+            label=shelf.name,
+            count=counts.get(shelf.slug, 0),
+            icon=shelf.icon,
+            color=shelf.color,
+            position=shelf.position,
+        )
+        for shelf in shelves
+    ]
+
+    failures = [
+        FailedDocument(
+            id=row.id,
+            title=row.title,
+            original_filename=row.original_filename,
+            error_message=row.error_message,
+        )
+        for row in (
+            await db.execute(
+                select(Document)
+                .where(Document.status == DocumentStatus.FAILED)
+                .order_by(Document.updated_at.desc())
+                .limit(20)
+            )
+        ).scalars()
+    ]
+
+    linked_models = select(document_boiler_models.c.boiler_model_id).distinct()
+    uncovered = (
+        await db.execute(
+            select(func.count())
+            .select_from(BoilerModel)
+            .where(BoilerModel.is_active.is_(True), BoilerModel.id.not_in(linked_models))
+        )
+    ).scalar_one()
+
+    return KnowledgeStats(
+        documents=total_documents,
+        indexed=by_status.get(DocumentStatus.READY.value, 0) - not_indexable,
+        pending=by_status.get(DocumentStatus.PENDING.value, 0),
+        processing=by_status.get(DocumentStatus.PROCESSING.value, 0),
+        failed=by_status.get(DocumentStatus.FAILED.value, 0),
+        not_indexable=not_indexable,
+        chunks=chunks,
+        embedding_models=embedding_models,
+        last_indexed_at=last_indexed_at,
+        by_category=by_category,
+        failures=failures,
+        boiler_models_without_documents=uncovered,
     )
 
 
