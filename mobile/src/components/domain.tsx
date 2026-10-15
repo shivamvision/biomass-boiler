@@ -11,7 +11,7 @@ import { useOnline } from '@/hooks/useOnline';
 import { useT, type Translate } from '@/i18n';
 import { common } from '@/i18n/strings/common';
 import { api, apiImageSource, errorMessage } from '@/lib/api';
-import { categoryMeta, formatBytes, priorityTone, statusTone, useFormat } from '@/lib/format';
+import { formatBytes, priorityTone, statusTone, useCategories, useFormat } from '@/lib/format';
 import { saveForOffline, useSavedDocument } from '@/lib/offline';
 import { colors, fonts, radius, space, type } from '@/theme';
 import type { DocumentRecord, FavoriteIds, Issue } from '@/types';
@@ -49,7 +49,7 @@ export function DocumentThumb({
 }) {
   const height = Math.round(width * 1.3);
   const source = apiImageSource(document.thumbnail_url);
-  const meta = categoryMeta(document.category);
+  const meta = useCategories().meta(document.category);
   return (
     <View style={[styles.thumb, { width, height }, style]}>
       {source ? (
@@ -89,8 +89,8 @@ export function BoilerPhoto({
 /* -------------------------------------------------------------- Documents */
 
 export function CategoryBadge({ category }: { category: DocumentRecord['category'] }) {
-  const f = useFormat();
-  return <Badge label={f.category(category)} tone={categoryMeta(category).tone} />;
+  const meta = useCategories().meta(category);
+  return <Badge label={meta.label} tone={meta.tone} />;
 }
 
 function modelsLine(document: DocumentRecord, t: Translate<typeof common.en>) {

@@ -47,21 +47,65 @@ export interface Page<T> {
 
 export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
-export type DocumentCategory =
-  | 'installation'
-  | 'operation'
-  | 'troubleshooting'
-  | 'maintenance'
-  | 'user_manual'
-  | 'service_manual'
-  | 'wiring_diagram'
-  | 'image'
-  | 'other';
+/**
+ * A category slug. Administrators create, rename and reorder categories, so this
+ * is deliberately not a union. The defaults shipped by the server are
+ * `installation`, `operation`, `troubleshooting`, `maintenance`, `user_manual`,
+ * `service_manual`, `technical_manual`, `service_bulletin`, `wiring_diagram`,
+ * `parts_image`, `image` and `other`; look up presentation with
+ * `useCategories().meta(slug)`.
+ */
+export type DocumentCategory = string;
 
 export interface BoilerModelBrief {
   id: string;
   name: string;
   model_number: string | null;
+}
+
+/** A row of the admin-managed document category list (GET /document-categories). */
+export interface DocumentCategoryRecord {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  icon: string | null;
+  color: string | null;
+  position: number;
+  is_system: boolean;
+  created_at: string;
+  updated_at: string;
+  document_count: number;
+}
+
+export interface BoilerCategoryBrief {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string | null;
+}
+
+export interface BoilerCategory extends BoilerCategoryBrief {
+  description: string | null;
+  position: number;
+  created_at: string;
+  updated_at: string;
+  model_count: number;
+}
+
+export interface FaultTypeBrief {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+export interface FaultType extends FaultTypeBrief {
+  description: string | null;
+  position: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  issue_count: number;
 }
 
 export interface DocumentRecord {
@@ -83,6 +127,8 @@ export interface DocumentRecord {
   processed_at: string | null;
   /** API path (starts with /api/v1); load with the auth header. */
   thumbnail_url: string | null;
+  /** Bumped each time a new file replaces this one. */
+  version: number;
   created_at: string;
   updated_at: string;
   uploader: { id: string; full_name: string; email: string } | null;
@@ -98,8 +144,14 @@ export interface DocumentDetail extends DocumentRecord {
 
 export interface CategoryCount {
   value: DocumentCategory;
+  /** The administrator's wording; shown as-is, not translated. */
   label: string;
   count: number;
+  /** Ionicons name chosen by the administrator. */
+  icon: string | null;
+  /** Theme colour token: primary, teal, danger, purple, info, warning, slate. */
+  color: string | null;
+  position: number;
 }
 
 export interface RecentlyViewed {
@@ -136,6 +188,7 @@ export interface BoilerModel {
   description: string | null;
   features: BoilerFeature[];
   specifications: SpecificationRow[];
+  category: BoilerCategoryBrief | null;
   /** API path (starts with /api/v1); load with the auth header. */
   image_url: string | null;
   is_active: boolean;
@@ -181,6 +234,7 @@ export interface Issue {
   created_at: string;
   updated_at: string;
   boiler_model: BoilerModelBrief | null;
+  fault_type: FaultTypeBrief | null;
   reporter: { id: string; full_name: string; email: string } | null;
 }
 

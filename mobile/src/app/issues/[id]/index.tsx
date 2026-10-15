@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { DocumentCard, IssueBadges, openConversation } from '@/components/domain';
+import { FaultTypePicker, faultStrings } from '@/components/FaultTypePicker';
 import {
   Button,
   Card,
@@ -26,6 +27,7 @@ import type { IssueDetail, IssueStatus } from '@/types';
 
 export default function IssueScreen() {
   const t = useT(issueStrings);
+  const fault = useT(faultStrings);
   const f = useFormat();
   const online = useOnline();
   const queryClient = useQueryClient();
@@ -36,7 +38,8 @@ export default function IssueScreen() {
   const [notes, setNotes] = useState('');
 
   const update = useMutation({
-    mutationFn: (payload: { status: IssueStatus; resolution_notes?: string | null }) => api.updateIssue(id, payload),
+    mutationFn: (payload: { status?: IssueStatus; resolution_notes?: string | null; fault_type_id?: string | null }) =>
+      api.updateIssue(id, payload),
     onSuccess: (updated: IssueDetail) => {
       queryClient.setQueryData(['issue', id], updated);
       queryClient.invalidateQueries({ queryKey: ['issues'] });
@@ -73,6 +76,7 @@ export default function IssueScreen() {
   const active = i.status === 'open' || i.status === 'in_progress';
   const details = [
     [t('boilerModel'), modelLabel(i.boiler_model)],
+    [fault('faultType'), i.fault_type?.name],
     [t('serial'), i.serial_number],
     [t('site'), i.site_name],
     [t('assistance'), i.assistance_method ? t(`method_${i.assistance_method}`) : null],
@@ -107,6 +111,16 @@ export default function IssueScreen() {
         <Card tint>
           <Text style={styles.eyebrow}>{t('resolution')}</Text>
           <Text style={type.body}>{i.resolution_notes}</Text>
+        </Card>
+      ) : null}
+
+      {active ? (
+        <Card>
+          <FaultTypePicker
+            value={i.fault_type?.id ?? null}
+            onChange={(faultTypeId) => update.mutate({ fault_type_id: faultTypeId })}
+            disabled={!online || update.isPending}
+          />
         </Card>
       ) : null}
 

@@ -6,6 +6,7 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, Vie
 
 import { BoilerModelPicker, type PickedBoiler } from '@/components/BoilerModelPicker';
 import { openIssue, useUnreadCount } from '@/components/domain';
+import { FaultTypePicker } from '@/components/FaultTypePicker';
 import { Avatar, BrandHeader, Button, Card, Field, HeaderIcon, Hero, Screen } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import { useOnline } from '@/hooks/useOnline';
@@ -38,6 +39,7 @@ export default function AddIssueScreen() {
   const params = useLocalSearchParams<Params>();
 
   const [picked, setPicked] = useState<PickedBoiler>({ model: null });
+  const [faultTypeId, setFaultTypeId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<IssuePriority>('medium');
@@ -82,6 +84,7 @@ export default function AddIssueScreen() {
 
   const reset = () => {
     setPicked({ model: null });
+    setFaultTypeId(null);
     setTitle('');
     setDescription('');
     setPriority('medium');
@@ -108,6 +111,7 @@ export default function AddIssueScreen() {
         description: description.trim(),
         priority,
         boiler_model_id: picked.model?.id ?? null,
+        fault_type_id: faultTypeId,
         serial_number: serial.trim() || null,
         site_name: site.trim() || null,
         conversation_ids: conversationIds,
@@ -176,6 +180,8 @@ export default function AddIssueScreen() {
           maxLength={10000}
           error={showErrors && !description.trim() ? t('detailsError') : undefined}
         />
+
+        <FaultTypePicker value={faultTypeId} onChange={setFaultTypeId} />
 
         <View style={{ gap: space.sm }}>
           <Text style={type.label}>{t('priority')}</Text>

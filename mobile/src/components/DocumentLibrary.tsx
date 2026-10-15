@@ -29,7 +29,7 @@ import { useDebounced } from '@/hooks/useDebounced';
 import { useOnline } from '@/hooks/useOnline';
 import { defineStrings, useT } from '@/i18n';
 import { api, errorMessage, type DocumentQuery } from '@/lib/api';
-import { CATEGORIES, modelLabel, useFormat } from '@/lib/format';
+import { modelLabel, useCategories, useFormat } from '@/lib/format';
 import { useOfflineLibrary } from '@/lib/offline';
 import { colors, gutter, space, type } from '@/theme';
 import type { BoilerModelBrief, DocumentCategory } from '@/types';
@@ -109,6 +109,7 @@ export function DocumentLibrary({ initial = {}, isTab }: { initial?: LibraryPara
   const [sort, setSort] = useState<Sort>('popular');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const debounced = useDebounced(search.trim(), 300);
+  const categories = useCategories();
 
   const initialModel = useQuery({
     queryKey: ['boiler-model', initial.boilerModelId],
@@ -185,15 +186,17 @@ export function DocumentLibrary({ initial = {}, isTab }: { initial?: LibraryPara
         />
         <ChipRow>
           <Chip label={f.t('category_all')} icon="document-text-outline" selected={!category} onPress={() => setCategory(undefined)} />
-          {CATEGORIES.filter((c) => c.value !== 'other').map((c) => (
-            <Chip
-              key={c.value}
-              label={f.category(c.value)}
-              icon={c.icon}
-              selected={category === c.value}
-              onPress={() => setCategory(category === c.value ? undefined : c.value)}
-            />
-          ))}
+          {categories.list
+            .filter((c) => c.value !== 'other')
+            .map((c) => (
+              <Chip
+                key={c.value}
+                label={c.label}
+                icon={c.icon}
+                selected={category === c.value}
+                onPress={() => setCategory(category === c.value ? undefined : c.value)}
+              />
+            ))}
         </ChipRow>
         {modelName ? (
           <Pressable onPress={() => setFiltersOpen(true)} style={{ alignSelf: 'flex-start' }}>

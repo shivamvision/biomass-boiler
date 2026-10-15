@@ -27,6 +27,7 @@ import { useDebounced } from '@/hooks/useDebounced';
 import { useT } from '@/i18n';
 import { catalogue } from '@/i18n/strings/catalogue';
 import { api, errorMessage } from '@/lib/api';
+import { iconFor } from '@/lib/format';
 import { colors, gutter, radius, shadow, space, type } from '@/theme';
 import type { BoilerModel } from '@/types';
 
@@ -38,22 +39,29 @@ export default function BoilerModelsScreen() {
   const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
   const [fuel, setFuel] = useState<string | undefined>();
+  const [categoryId, setCategoryId] = useState<string | undefined>();
   const [sort, setSort] = useState<Sort>('name');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const debounced = useDebounced(search.trim(), 300);
 
   const fuelTypes = useQuery({ queryKey: ['fuel-types'], queryFn: api.fuelTypes });
+  // Categories are the admin's own grouping (Pellet / Wood Chip / Log Wood ...).
+  const categories = useQuery({
+    queryKey: ['boiler-categories'],
+    queryFn: api.boilerCategories,
+    staleTime: 24 * 60 * 60_000,
+  });
   const models = useInfiniteQuery({
-    queryKey: ['boiler-models', 'browse', { search: debounced, fuel, sort }],
+    queryKey: ['boiler-models', 'browse', { search: debounced, fuel, categoryId, sort }],
     queryFn: ({ pageParam }) =>
       api.listBoilerModels({
         page: pageParam,
         page_size: PAGE_SIZE,
         search: debounced || undefined,
         fuel_type: fuel,
-        // The API also accepts sort/order; the client's param type doesn't list them.
-        ...(sort === 'newest' ? { sort: 'created_at', order: 'desc' } : { sort: 'name', order: 'asc' }),
-      } as Parameters<typeof api.listBoilerModels>[0]),
+        category_id: categoryId,
+        ...(sort === 'newest' ? { sort: 'created_at' as const, order: 'desc' as const } : { sort: 'name' as const, order: 'asc' as const }),
+      }),
     initialPageParam: 1,
     getNextPageParam: (last) => (last.page * last.page_size < last.total ? last.page + 1 : undefined),
   });
@@ -77,19 +85,21 @@ export default function BoilerModelsScreen() {
           filterLabel={t('filters')}
         />
         <ChipRow>
-          <Chip label={t('allModels')} icon="grid-outline" selected={!fuel} onPress={() => setFuel(undefined)} />
-          {(fuelTypes.data ?? []).map((value) => {
-            const meta = fuelMeta(value, t);
-            return (
-              <Chip
-                key={value}
-                label={meta.label}
-                icon={meta.icon}
-                selected={fuel === value}
-                onPress={() => setFuel(fuel === value ? undefined : value)}
-              />
-            );
-          })}
+          <Chip
+            label={t('allModels')}
+            icon="grid-outline"
+            selected={!categoryId}
+            onPress={() => setCategoryId(undefined)}
+          />
+          {(categories.data ?? []).map((category) => (
+            <Chip
+              key={category.id}
+              label={category.name}
+              icon={iconFor(category.icon, 'flame-outline')}
+              selected={categoryId === category.id}
+              onPress={() => setCategoryId(categoryId === category.id ? undefined : category.id)}
+            />
+          ))}
         </ChipRow>
       </View>
     </View>
@@ -117,6 +127,7 @@ export default function BoilerModelsScreen() {
         onRefresh={() => {
           models.refetch();
           fuelTypes.refetch();
+          categories.refetch();
         }}
         ListEmptyComponent={
           models.isLoading ? (
@@ -127,7 +138,7 @@ export default function BoilerModelsScreen() {
             <EmptyState
               icon="flame-outline"
               title={t('noModels')}
-              description={debounced || fuel ? t('noModelsSearch') : t('noModelsYet')}
+              description={debounced || fuel || categoryId ? t('noModelsSearch') : t('noModelsYet')}
             />
           )
         }
@@ -169,6 +180,7 @@ export default function BoilerModelsScreen() {
               style={{ flex: 1 }}
               onPress={() => {
                 setFuel(undefined);
+                setCategoryId(undefined);
                 setSort('name');
               }}
             />

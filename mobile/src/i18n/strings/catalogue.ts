@@ -44,6 +44,7 @@ export const catalogue = defineStrings({
     specModelNumber: 'Model number',
     specManufacturer: 'Manufacturer',
     specSeries: 'Series',
+    specCategory: 'Category',
     specFuel: 'Fuel type',
     noSpecs: 'No specifications yet',
     noSpecsHint: 'Technical data for this model has not been added.',
@@ -60,6 +61,7 @@ export const catalogue = defineStrings({
     // Document detail
     documentFallbackTitle: 'Document',
     pages: '{n} pages',
+    version: 'Version {n}',
     openDocument: 'Open Document',
     openImage: 'Open full size',
     saveOffline: 'Save for offline use',
@@ -170,6 +172,7 @@ export const catalogue = defineStrings({
     specModelNumber: 'Codice modello',
     specManufacturer: 'Produttore',
     specSeries: 'Serie',
+    specCategory: 'Categoria',
     specFuel: 'Combustibile',
     noSpecs: 'Nessuna specifica',
     noSpecsHint: 'I dati tecnici di questo modello non sono ancora stati inseriti.',
@@ -185,6 +188,7 @@ export const catalogue = defineStrings({
 
     documentFallbackTitle: 'Documento',
     pages: '{n} pagine',
+    version: 'Versione {n}',
     openDocument: 'Apri documento',
     openImage: 'Apri a schermo intero',
     saveOffline: 'Salva per l’uso offline',

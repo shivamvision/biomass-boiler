@@ -23,7 +23,7 @@ import { useOnline } from '@/hooks/useOnline';
 import { useT } from '@/i18n';
 import { catalogue } from '@/i18n/strings/catalogue';
 import { api, errorMessage } from '@/lib/api';
-import { CATEGORIES, FEATURE_ICONS, outputRange, useFormat } from '@/lib/format';
+import { categoryMetaFrom, FEATURE_ICONS, outputRange, useFormat } from '@/lib/format';
 import { colors, fonts, gutter, radius, space, type } from '@/theme';
 import type { BoilerModelDetail, DocumentCategory } from '@/types';
 
@@ -113,7 +113,7 @@ export default function BoilerModelScreen() {
             </Pressable>
             <Ionicons name="chevron-forward" size={12} color={colors.muted} />
             <Text style={[type.small, { color: colors.primary }]} numberOfLines={1}>
-              {m.series || m.name}
+              {m.category?.name || m.series || m.name}
             </Text>
           </View>
           <Text style={[type.h1, { fontSize: 22, lineHeight: 28 }]}>{m.name}</Text>
@@ -199,7 +199,10 @@ function DocumentationTab({ model }: { model: BoilerModelDetail }) {
   const [category, setCategory] = useState<DocumentCategory | undefined>();
   const debounced = useDebounced(search.trim(), 300);
 
-  const available = new Set(model.categories.filter((c) => c.count > 0).map((c) => c.value));
+  // The detail endpoint already carries each shelf's label, icon and colour.
+  const shelves = model.categories
+    .filter((c) => c.count > 0)
+    .map((c) => categoryMetaFrom(model.categories, c.value));
   const documents = useInfiniteQuery({
     queryKey: ['documents', 'model', model.id, { search: debounced, category }],
     queryFn: ({ pageParam }) =>
@@ -231,10 +234,10 @@ function DocumentationTab({ model }: { model: BoilerModelDetail }) {
       </View>
       <ChipRow>
         <Chip label={f.t('category_all')} icon="document-text-outline" selected={!category} onPress={() => setCategory(undefined)} />
-        {CATEGORIES.filter((c) => available.has(c.value)).map((c) => (
+        {shelves.map((c) => (
           <Chip
             key={c.value}
-            label={f.category(c.value)}
+            label={c.label}
             icon={c.icon}
             selected={category === c.value}
             onPress={() => setCategory(category === c.value ? undefined : c.value)}
@@ -280,6 +283,7 @@ function SpecificationsTab({ model }: { model: BoilerModelDetail }) {
   const rows: { label: string; value: string }[] = [
     ...(model.model_number ? [{ label: t('specModelNumber'), value: model.model_number }] : []),
     ...(model.manufacturer ? [{ label: t('specManufacturer'), value: model.manufacturer }] : []),
+    ...(model.category ? [{ label: t('specCategory'), value: model.category.name }] : []),
     ...(model.series ? [{ label: t('specSeries'), value: model.series }] : []),
     ...(model.fuel_type ? [{ label: t('specFuel'), value: model.fuel_type }] : []),
     ...(range ? [{ label: f.t('outputRange'), value: range }] : []),

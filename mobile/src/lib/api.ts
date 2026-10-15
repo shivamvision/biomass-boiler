@@ -13,14 +13,17 @@ import * as SecureStore from 'expo-secure-store';
 
 import type {
   AppNotification,
+  BoilerCategory,
   BoilerModel,
   BoilerModelDetail,
   CategoryCount,
   Conversation,
   ConversationDetail,
   DocumentCategory,
+  DocumentCategoryRecord,
   DocumentDetail,
   DocumentRecord,
+  FaultType,
   FavoriteIds,
   Favorites,
   Issue,
@@ -332,12 +335,19 @@ export const api = {
   removeBoiler: (id: string) =>
     request<{ detail: string }>(`/me/boilers/${id}`, { method: 'DELETE' }),
 
+  // --- admin-managed lists ---
+  /** Every category, including empty ones. `categories()` is usually the one you want. */
+  documentCategories: () => request<DocumentCategoryRecord[]>('/document-categories'),
+  faultTypes: () => request<FaultType[]>('/fault-types'),
+  boilerCategories: () => request<BoilerCategory[]>('/boiler-categories'),
+
   // --- boiler models ---
   listBoilerModels: (params: {
     page?: number;
     page_size?: number;
     search?: string;
     fuel_type?: string;
+    category_id?: string;
     sort?: 'name' | 'created_at' | 'model_number' | 'manufacturer';
     order?: 'asc' | 'desc';
   }) =>
@@ -366,14 +376,19 @@ export const api = {
     description: string;
     priority: IssuePriority;
     boiler_model_id?: string | null;
+    fault_type_id?: string | null;
     serial_number?: string | null;
     site_name?: string | null;
     /** A diagnosis done before logging the case: attach what was used. */
     conversation_ids?: string[];
     document_ids?: string[];
   }) => request<IssueDetail>('/issues', { method: 'POST', body: payload }),
-  updateIssue: (id: string, payload: Partial<Pick<Issue, 'status' | 'priority' | 'resolution_notes' | 'title' | 'description' | 'assistance_method'>>) =>
-    request<IssueDetail>(`/issues/${id}`, { method: 'PATCH', body: payload }),
+  updateIssue: (
+    id: string,
+    payload: Partial<
+      Pick<Issue, 'status' | 'priority' | 'resolution_notes' | 'title' | 'description' | 'assistance_method'>
+    > & { fault_type_id?: string | null },
+  ) => request<IssueDetail>(`/issues/${id}`, { method: 'PATCH', body: payload }),
   linkIssueDocument: (id: string, document_id: string) =>
     request<IssueDetail>(`/issues/${id}/documents`, { method: 'POST', body: { document_id } }),
   issueStats: () => request<IssueStats>('/stats/issues'),

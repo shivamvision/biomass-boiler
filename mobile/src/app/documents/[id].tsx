@@ -21,7 +21,7 @@ import { useOnline } from '@/hooks/useOnline';
 import { useT } from '@/i18n';
 import { catalogue } from '@/i18n/strings/catalogue';
 import { api, apiImageSource, errorMessage } from '@/lib/api';
-import { formatBytes, isImage, useFormat } from '@/lib/format';
+import { formatBytes, isImage, useCategories, useFormat } from '@/lib/format';
 import { localFileFor, openExternally, removeOffline, saveForOffline, useSavedDocument } from '@/lib/offline';
 import { colors, fonts, radius, space, type } from '@/theme';
 
@@ -33,6 +33,7 @@ export default function DocumentScreen() {
   const online = useOnline();
   const queryClient = useQueryClient();
   const favorites = useFavorites();
+  const categories = useCategories();
   const { id, issueId } = useLocalSearchParams<{ id: string; issueId?: string }>();
   const saved = useSavedDocument(id);
 
@@ -134,7 +135,7 @@ export default function DocumentScreen() {
       onRefresh={() => documentQuery.refetch()}
       header={
         <PageHeader
-          title={f.category(document.category)}
+          title={categories.meta(document.category).label}
           right={
             <HeaderIcon
               icon={favorite ? 'heart' : 'heart-outline'}
@@ -165,7 +166,10 @@ export default function DocumentScreen() {
             {document.extension.toUpperCase()} • {formatBytes(document.size_bytes)}
             {document.page_count ? ` • ${t('pages', { n: document.page_count })}` : ''}
           </Text>
-          <Text style={type.small}>{f.t('updated', { date: f.date(document.updated_at) })}</Text>
+          <Text style={type.small}>
+            {f.t('updated', { date: f.date(document.updated_at) })}
+            {document.version > 1 ? ` • ${t('version', { n: document.version })}` : ''}
+          </Text>
         </View>
       </View>
 

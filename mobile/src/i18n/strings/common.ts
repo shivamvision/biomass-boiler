@@ -56,16 +56,8 @@ export const common = defineStrings({
     priority_critical: 'Critical',
 
     // document categories
+    // Category names themselves come from the API (the administrator's wording).
     category_all: 'All Documents',
-    category_installation: 'Installation',
-    category_operation: 'Operation',
-    category_troubleshooting: 'Troubleshooting',
-    category_maintenance: 'Maintenance',
-    category_user_manual: 'User Manual',
-    category_service_manual: 'Service Manual',
-    category_wiring_diagram: 'Wiring Diagram',
-    category_image: 'Image',
-    category_other: 'Other',
 
     // boiler features
     feature_high_efficiency: 'High Efficiency',
@@ -135,15 +127,6 @@ export const common = defineStrings({
     priority_critical: 'Critica',
 
     category_all: 'Tutti i documenti',
-    category_installation: 'Installazione',
-    category_operation: 'Funzionamento',
-    category_troubleshooting: 'Risoluzione problemi',
-    category_maintenance: 'Manutenzione',
-    category_user_manual: 'Manuale utente',
-    category_service_manual: 'Manuale di servizio',
-    category_wiring_diagram: 'Schema elettrico',
-    category_image: 'Immagine',
-    category_other: 'Altro',
 
     feature_high_efficiency: 'Alta efficienza',
     feature_automatic_operation: 'Funzionamento automatico',
