@@ -40,26 +40,44 @@ if $DO_BACKEND; then
   "$VENV/bin/pip" install "gunicorn>=23.0" --quiet
 
   log "Backend: waiting for Postgres"
-  for i in $(seq 1 30); do
-    if "$VENV/bin/python" - <<'PY' 2>/dev/null
-import asyncio, sys
+  # The check imports the app, so it has to run from inside backend/ whatever
+  # directory the script was invoked from.
+  cd "$BACKEND"
+
+  db_check() {
+    "$VENV/bin/python" - <<'PY'
+import sys
 sys.path.insert(0, ".")
+from sqlalchemy import text
+
 from app.core.runtime import run_async
 from app.db.session import engine
-from sqlalchemy import text
+
+
 async def main():
     async with engine.connect() as c:
         await c.execute(text("SELECT 1"))
     await engine.dispose()
+
+
 run_async(main())
 PY
-    then echo "  reachable"; break; fi
-    [[ $i -eq 30 ]] && fail "Postgres unreachable. Is the container up? docker ps"
+  }
+
+  for i in $(seq 1 30); do
+    if db_check 2>/dev/null; then echo "  reachable"; break; fi
+    if [[ $i -eq 30 ]]; then
+      # Show what actually went wrong instead of guessing at the cause: an
+      # import error and a refused connection look identical when stderr is
+      # thrown away.
+      echo "  last attempt said:"
+      db_check || true
+      fail "Could not reach the database from $BACKEND. Check DATABASE_URL in backend/.env (and 'docker ps' if Postgres runs in a container)."
+    fi
     sleep 2
   done
 
   log "Backend: schema"
-  cd "$BACKEND"
   if "$VENV/bin/python" -c "
 import sys; sys.path.insert(0,'.')
 from app.core.runtime import run_async
