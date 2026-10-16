@@ -68,6 +68,7 @@ class BoilerCategory(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 DEFAULT_DOCUMENT_CATEGORIES: list[dict] = [
     {"slug": "installation", "name": "Installation", "icon": "construct-outline", "color": "primary", "position": 10},
+    {"slug": "assembly_guide", "name": "Assembly Guide", "icon": "cube-outline", "color": "primary", "position": 15},
     {"slug": "operation", "name": "Operation", "icon": "settings-outline", "color": "teal", "position": 20},
     {"slug": "troubleshooting", "name": "Troubleshooting", "icon": "warning-outline", "color": "danger", "position": 30},
     {"slug": "maintenance", "name": "Maintenance", "icon": "build-outline", "color": "purple", "position": 40},
@@ -75,6 +76,7 @@ DEFAULT_DOCUMENT_CATEGORIES: list[dict] = [
     {"slug": "service_manual", "name": "Service Manual", "icon": "document-text-outline", "color": "danger", "position": 60},
     {"slug": "technical_manual", "name": "Technical Manual", "icon": "library-outline", "color": "info", "position": 70},
     {"slug": "service_bulletin", "name": "Service Bulletin", "icon": "megaphone-outline", "color": "warning", "position": 80},
+    {"slug": "technical_bulletin", "name": "Technical Bulletin", "icon": "newspaper-outline", "color": "warning", "position": 85},
     {"slug": "wiring_diagram", "name": "Wiring Diagram", "icon": "git-network-outline", "color": "warning", "position": 90},
     {"slug": "parts_image", "name": "Parts Image", "icon": "cube-outline", "color": "slate", "position": 100},
     {"slug": "image", "name": "Image", "icon": "image-outline", "color": "slate", "position": 110},

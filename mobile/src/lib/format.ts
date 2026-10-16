@@ -51,6 +51,7 @@ export interface CategoryMeta {
  */
 const DEFAULTS: { value: string; label: string; icon: IconName; color: string }[] = [
   { value: 'installation', label: 'Installation', icon: 'construct-outline', color: 'primary' },
+  { value: 'assembly_guide', label: 'Assembly Guide', icon: 'cube-outline', color: 'primary' },
   { value: 'operation', label: 'Operation', icon: 'settings-outline', color: 'teal' },
   { value: 'troubleshooting', label: 'Troubleshooting', icon: 'warning-outline', color: 'danger' },
   { value: 'maintenance', label: 'Maintenance', icon: 'build-outline', color: 'purple' },
@@ -58,6 +59,7 @@ const DEFAULTS: { value: string; label: string; icon: IconName; color: string }[
   { value: 'service_manual', label: 'Service Manual', icon: 'document-text-outline', color: 'danger' },
   { value: 'technical_manual', label: 'Technical Manual', icon: 'library-outline', color: 'info' },
   { value: 'service_bulletin', label: 'Service Bulletin', icon: 'megaphone-outline', color: 'warning' },
+  { value: 'technical_bulletin', label: 'Technical Bulletin', icon: 'newspaper-outline', color: 'warning' },
   { value: 'wiring_diagram', label: 'Wiring Diagram', icon: 'git-network-outline', color: 'warning' },
   { value: 'parts_image', label: 'Parts Image', icon: 'cube-outline', color: 'slate' },
   { value: 'image', label: 'Image', icon: 'image-outline', color: 'slate' },
