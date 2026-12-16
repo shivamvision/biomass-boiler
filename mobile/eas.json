@@ -11,7 +11,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://apibiomassbioler.visionvivante.in"
+        "EXPO_PUBLIC_API_URL": "https://apibiomassbioler.visionvivante.com"
       }
     },
     "preview": {
@@ -21,7 +21,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://apibiomassbioler.visionvivante.in"
+        "EXPO_PUBLIC_API_URL": "https://apibiomassbioler.visionvivante.com"
       }
     },
     "production": {
@@ -31,7 +31,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://apibiomassbioler.visionvivante.in"
+        "EXPO_PUBLIC_API_URL": "https://apibiomassbioler.visionvivante.com"
       }
     }
   },
