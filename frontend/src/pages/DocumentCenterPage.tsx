@@ -84,6 +84,10 @@ export function DocumentCenterPage() {
   const tag = params.get("tag") ?? "";
   const category = params.get("category") ?? "";
   const boilerModelId = params.get("boiler_model") ?? "";
+  // Search scope while inside a folder: everywhere (default) or just this
+  // folder and its subfolders. A document filed at the top level must still
+  // turn up when searching from deep inside the tree.
+  const scopedToFolder = params.get("scope") === "folder";
   const [searchInput, setSearchInput] = useState(params.get("q") ?? "");
   const search = useDebounced(searchInput, 300);
 
@@ -148,13 +152,15 @@ export function DocumentCenterPage() {
   });
 
   // With a search or filter active the view flattens, like a file explorer's
-  // search: this folder and everything beneath it. Otherwise just this level.
+  // search: every folder by default, or this folder and everything beneath it
+  // when scoped. Otherwise just the documents at this level.
   const filtering = Boolean(search || status || tag || category || boilerModelId);
+  const searchHere = filtering && scopedToFolder && Boolean(folderId);
 
   const documentsQuery = useQuery({
     queryKey: [
       "documents",
-      { page, search, status, folderId, filtering, tag, category, boilerModelId },
+      { page, search, status, folderId, filtering, searchHere, tag, category, boilerModelId },
     ],
     queryFn: () =>
       api.listDocuments({
@@ -162,8 +168,8 @@ export function DocumentCenterPage() {
         page_size: PAGE_SIZE,
         search: search || undefined,
         status: status || undefined,
-        collection_id: folderId || undefined,
-        include_subfolders: filtering && Boolean(folderId),
+        collection_id: filtering && !searchHere ? undefined : folderId || undefined,
+        include_subfolders: searchHere,
         unfiled: !filtering && !folderId,
         tag: tag ? [tag] : undefined,
         category: category || undefined,
@@ -324,9 +330,9 @@ export function DocumentCenterPage() {
 
   const activeFilters = [status, tag, search, category, boilerModelId].filter(Boolean).length;
 
-  /** Folder path of a document relative to the folder being viewed. */
+  /** Folder path of a document: relative to this folder when scoped, else from the top. */
   const locationOf = (doc: DocumentRecord): Collection[] =>
-    tree.pathTo(doc.collection?.id ?? null).slice(path.length);
+    tree.pathTo(doc.collection?.id ?? null).slice(searchHere ? path.length : 0);
 
   /* --------------------------------------------------------------- render */
 
@@ -387,7 +393,7 @@ export function DocumentCenterPage() {
           <Input
             className="pl-9"
             placeholder={
-              currentFolder
+              searchHere && currentFolder
                 ? `Search in ${currentFolder.name} and its subfolders…`
                 : "Search all documents…"
             }
@@ -446,6 +452,7 @@ export function DocumentCenterPage() {
               setSearchInput("");
               const next = new URLSearchParams();
               if (folderId) next.set("folder", folderId);
+              if (scopedToFolder) next.set("scope", "folder");
               setParams(next, { replace: true });
             }}
           >
@@ -481,15 +488,31 @@ export function DocumentCenterPage() {
 
       <section className="space-y-2">
         {!folderEmpty && (
-          <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {filtering ? "Results" : "Documents"}{" "}
-            <span className="normal-case tracking-normal">({total})</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {filtering ? "Results" : "Documents"}{" "}
+              <span className="normal-case tracking-normal">({total})</span>
+              {filtering && currentFolder && (
+                <span className="ml-2 normal-case tracking-normal">
+                  {searchHere ? `in ${currentFolder.name} and its subfolders` : "in all folders"}
+                </span>
+              )}
+            </h2>
             {filtering && currentFolder && (
-              <span className="ml-2 normal-case tracking-normal">
-                in {currentFolder.name} and its subfolders
-              </span>
+              <div
+                className="flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5 text-xs"
+                role="group"
+                aria-label="Search scope"
+              >
+                <ScopeButton active={!scopedToFolder} onClick={() => setParam("scope", "")}>
+                  All folders
+                </ScopeButton>
+                <ScopeButton active={scopedToFolder} onClick={() => setParam("scope", "folder")}>
+                  This folder
+                </ScopeButton>
+              </div>
             )}
-          </h2>
+          </div>
         )}
         <Card>
           {/* Bulk bar */}
@@ -545,7 +568,9 @@ export function DocumentCenterPage() {
               }
               description={
                 filtering
-                  ? "Try clearing a filter, widening your search, or searching from the top level."
+                  ? searchHere
+                    ? "Nothing in this folder matches. Switch to \"All folders\" to search everywhere."
+                    : "Try clearing a filter or widening your search."
                   : subfolders.length > 0
                     ? "Open a folder above, or upload documents here."
                     : "Upload documents here, or create a subfolder to organise them."
@@ -868,7 +893,31 @@ function asMessage(error: unknown): string | undefined {
   return error instanceof ApiError ? error.message : undefined;
 }
 
-/** "HERZ / Pelletstar" relative to the open folder, each part a link. */
+function ScopeButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "rounded px-2 py-1 font-medium transition-colors",
+        active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Folder path of a hit, each part a link. */
 function LocationCell({
   location,
   unfiled,
