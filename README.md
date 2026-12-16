@@ -114,6 +114,9 @@ alembic upgrade head
 The migrations check what is already present, so they are also safe on a database
 built by `python -m app.initial_data` (which `deploy.sh` does on first run).
 
+Revision `20261216_0006` turns collections into a folder tree (`parent_id`).
+Existing collections become top-level folders; nothing moves.
+
 Revision `20260917_0003` renames document categories to the mobile design's
 filters: `installation_manual` and `assembly_guide` become `installation`,
 `technical_bulletin` becomes `service_manual`. Review re-categorised documents
@@ -209,8 +212,8 @@ provider afterwards.
 - Refresh **rotates**: presenting a token burns it and issues a new pair, so a
   stolen token is single-use.
 - Changing or resetting a password revokes every outstanding session.
-- Two roles. `admin` manages users, collections and all documents; `user` can
-  upload, browse, search, and modify their own uploads.
+- Two roles. `admin` manages users, folders and all documents; `user` can
+  upload, browse, search, and modify (including move) their own uploads.
 - Guards prevent removing the last active administrator, and prevent an admin
   from disabling, demoting or deleting their own account.
 - Deleting a user never deletes their documents — `uploaded_by_id` is
@@ -242,9 +245,11 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | GET/POST | `/api/v1/users` | List (search, filter, paginate) / create — admin |
 | GET/PATCH/DELETE | `/api/v1/users/{id}` | Admin |
 | POST | `/api/v1/users/{id}/reset-password` | Returns a one-time temp password — admin |
-| GET/POST | `/api/v1/collections` | |
-| PATCH/DELETE | `/api/v1/collections/{id}` | Deleting moves documents to Unfiled |
-| GET | `/api/v1/documents` | search, status, collection, uploader, extension, tag, sort |
+| GET/POST | `/api/v1/collections` | Folder tree as a flat list with `parent_id`, direct and subtree document counts; create with optional `parent_id` |
+| GET | `/api/v1/collections/{id}` | One folder with its breadcrumb `ancestors` and `children` |
+| PATCH/DELETE | `/api/v1/collections/{id}` | Rename, recolour or move (`parent_id`; cycles rejected). Deleting moves its documents and subfolders up to the parent |
+| POST | `/api/v1/documents/move` | File documents into a folder (`collection_id` null = top level) |
+| GET | `/api/v1/documents` | search, status, folder (`collection_id`, `include_subfolders`, `unfiled`), uploader, extension, tag, sort |
 | POST | `/api/v1/documents/upload` | Multi-file multipart |
 | GET | `/api/v1/documents/tags` | Distinct tags |
 | GET | `/api/v1/documents/supported-types` | |

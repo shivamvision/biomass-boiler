@@ -3,6 +3,7 @@ import { CheckCircle2, FileUp, UploadCloud, X, XCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 
 import { BoilerModelPicker } from "@/components/BoilerModelPicker";
+import { FolderSelect } from "@/components/Folders";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
@@ -10,20 +11,22 @@ import { Badge } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { useDocumentCategories } from "@/hooks/useCategories";
 import { ApiError, api } from "@/lib/api";
+import type { FolderTree } from "@/lib/folders";
 import { cn, formatBytes } from "@/lib/utils";
-import type { BoilerModelBrief, Collection, DocumentCategory, UploadResult } from "@/types";
+import type { BoilerModelBrief, DocumentCategory, UploadResult } from "@/types";
 
 export function UploadDialog({
   open,
   onClose,
-  collections,
+  tree,
   defaultCollectionId,
   defaultCategory,
   defaultBoilerModels,
 }: {
   open: boolean;
   onClose: () => void;
-  collections: Collection[];
+  tree: FolderTree;
+  /** The folder being viewed, so uploads land where the user is. */
   defaultCollectionId?: string;
   defaultCategory?: DocumentCategory;
   defaultBoilerModels?: BoilerModelBrief[];
@@ -47,6 +50,7 @@ export function UploadDialog({
   // The dialog stays mounted, so pick up the page's current filters each time it opens.
   useEffect(() => {
     if (!open) return;
+    setCollectionId(defaultCollectionId ?? "");
     setCategory(defaultCategory ?? "");
     setBoilerModels(defaultBoilerModels ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -223,19 +227,8 @@ export function UploadDialog({
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Collection" htmlFor="collection">
-            <Select
-              id="collection"
-              value={collectionId}
-              onChange={(e) => setCollectionId(e.target.value)}
-            >
-              <option value="">Unfiled</option>
-              {collections.map((collection) => (
-                <option key={collection.id} value={collection.id}>
-                  {collection.name}
-                </option>
-              ))}
-            </Select>
+          <Field label="Folder" htmlFor="collection">
+            <FolderSelect id="collection" tree={tree} value={collectionId} onChange={setCollectionId} />
           </Field>
           <Field label="Tags" htmlFor="tags" hint="Comma separated, e.g. bb-4200, safety">
             <Input

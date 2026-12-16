@@ -84,14 +84,26 @@ export interface Page<T> {
   page_size: number;
 }
 
+/** A folder in the document centre. Folders nest: `parent_id` is null at the top level. */
 export interface Collection {
   id: string;
   name: string;
   slug: string;
   description: string | null;
   color: string;
+  parent_id: string | null;
   created_at: string;
+  /** Documents directly in this folder. */
   document_count: number;
+  /** Documents in this folder and every folder beneath it. */
+  total_document_count: number;
+  child_count: number;
+}
+
+export interface CollectionDetail extends Collection {
+  /** Root first, ending with the direct parent. */
+  ancestors: CollectionBrief[];
+  children: Collection[];
 }
 
 export interface UploaderBrief {

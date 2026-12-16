@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { CategoryBadge, DocumentThumb } from "@/components/ApiImage";
+import { FolderIcon } from "@/components/Folders";
 import { StatusBadge, isInFlight } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
@@ -31,14 +32,9 @@ import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
 import { useCategoryMeta } from "@/hooks/useCategories";
 import { ApiError, api } from "@/lib/api";
+import { ROOT_LABEL, buildFolderTree } from "@/lib/folders";
 import { boilerModelLabel, isImageDocument } from "@/lib/labels";
-import {
-  cn,
-  collectionColor,
-  formatBytes,
-  formatDateTime,
-  formatNumber,
-} from "@/lib/utils";
+import { cn, formatBytes, formatDateTime, formatNumber } from "@/lib/utils";
 import type { DocumentStatus } from "@/types";
 
 const CHUNKS_PER_PAGE = 8;
@@ -65,6 +61,13 @@ export function DocumentDetailPage() {
   });
 
   const doc = documentQuery.data;
+
+  // The folder tree, so the header can show where this document is filed.
+  const { data: collections = [] } = useQuery({
+    queryKey: ["collections"],
+    queryFn: api.listCollections,
+  });
+  const folderPath = buildFolderTree(collections).pathTo(doc?.collection?.id ?? null);
 
   const chunksQuery = useQuery({
     queryKey: ["chunks", documentId, chunkPage],
@@ -129,13 +132,27 @@ export function DocumentDetailPage() {
 
   return (
     <div className="space-y-6 p-6">
-      <Link
-        to="/documents"
-        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-4" />
-        Document Centre
-      </Link>
+      {/* Where this document lives: Documents › Folder › Subfolder, each a link. */}
+      <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-sm">
+        <Link
+          to="/documents"
+          className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          {ROOT_LABEL}
+        </Link>
+        {folderPath.map((folder) => (
+          <span key={folder.id} className="flex items-center gap-1">
+            <span className="text-muted-foreground/60">›</span>
+            <Link
+              to={`/documents?folder=${folder.id}`}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              {folder.name}
+            </Link>
+          </span>
+        ))}
+      </nav>
 
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div className="flex min-w-0 items-start gap-3">
@@ -157,14 +174,14 @@ export function DocumentDetailPage() {
                 </Link>
               ))}
               {doc.collection && (
-                <span
-                  className={cn(
-                    "rounded-full px-2 py-0.5 text-xs font-medium",
-                    collectionColor(doc.collection.color),
-                  )}
+                <Link
+                  to={`/documents?folder=${doc.collection.id}`}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium hover:underline"
+                  title="Open folder"
                 >
+                  <FolderIcon color={doc.collection.color} className="size-5 rounded [&_svg]:size-3" />
                   {doc.collection.name}
-                </span>
+                </Link>
               )}
               {doc.tags.map((tag) => (
                 <Badge key={tag} variant="outline">

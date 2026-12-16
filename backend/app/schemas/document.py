@@ -16,12 +16,16 @@ class CollectionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str | None = None
     color: str = "slate"
+    # The folder to create this one inside; omit for a top-level folder.
+    parent_id: uuid.UUID | None = None
 
 
 class CollectionUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
     color: str | None = None
+    # Send explicitly (null = move to the top level) to move the folder.
+    parent_id: uuid.UUID | None = None
 
 
 class CollectionRead(BaseModel):
@@ -32,8 +36,34 @@ class CollectionRead(BaseModel):
     slug: str
     description: str | None
     color: str
+    parent_id: uuid.UUID | None = None
     created_at: datetime
+    # Documents directly in this folder.
     document_count: int = 0
+    # Documents in this folder and every folder beneath it.
+    total_document_count: int = 0
+    child_count: int = 0
+
+
+class CollectionBrief(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    color: str
+
+
+class CollectionDetail(CollectionRead):
+    """A folder with its breadcrumb trail (root first) and direct subfolders."""
+
+    ancestors: list[CollectionBrief] = []
+    children: list[CollectionRead] = []
+
+
+class DocumentMove(BaseModel):
+    document_ids: list[uuid.UUID] = Field(min_length=1)
+    # null files the documents at the top level ("Unfiled").
+    collection_id: uuid.UUID | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -45,14 +75,6 @@ class UploaderBrief(BaseModel):
     id: uuid.UUID
     full_name: str
     email: str
-
-
-class CollectionBrief(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    name: str
-    color: str
 
 
 class BoilerModelBrief(BaseModel):

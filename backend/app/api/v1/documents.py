@@ -40,6 +40,7 @@ from app.schemas.document import (
     CategoryCount,
     ChunkRead,
     DocumentDetail,
+    DocumentMove,
     DocumentRead,
     DocumentUpdate,
     DocumentVersionRead,
@@ -49,6 +50,7 @@ from app.schemas.document import (
     UploadResult,
 )
 from app.services.extraction import IMAGE_EXTENSIONS, UPLOADABLE_EXTENSIONS
+from app.services.folders import subtree_ids
 from app.services.ingestion import notify_new_documents
 from app.services.search import find_similar, for_boiler_model
 from app.services.storage import StorageError, storage
@@ -129,7 +131,11 @@ async def list_documents(
     pagination: Pagination,
     search: str | None = Query(None, description="Match title, filename or description"),
     status_filter: DocumentStatus | None = Query(None, alias="status"),
-    collection_id: uuid.UUID | None = None,
+    collection_id: uuid.UUID | None = Query(None, description="Documents in this folder"),
+    include_subfolders: bool = Query(
+        False, description="With collection_id, also documents in every folder beneath it"
+    ),
+    unfiled: bool = Query(False, description="Only documents in no folder (the top level)"),
     uploader_id: uuid.UUID | None = None,
     extension: str | None = None,
     tag: list[str] | None = Query(None),
@@ -164,7 +170,12 @@ async def list_documents(
     if status_filter is not None:
         filters.append(Document.status == status_filter)
     if collection_id is not None:
-        filters.append(Document.collection_id == collection_id)
+        if include_subfolders:
+            filters.append(Document.collection_id.in_(await subtree_ids(db, collection_id)))
+        else:
+            filters.append(Document.collection_id == collection_id)
+    elif unfiled:
+        filters.append(Document.collection_id.is_(None))
     if uploader_id is not None:
         filters.append(Document.uploaded_by_id == uploader_id)
     if extension:
@@ -309,7 +320,7 @@ async def upload_documents(
         ).scalar_one_or_none()
         if exists is None:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found"
             )
 
     parsed_tags = _split_tags(tags)
@@ -467,7 +478,7 @@ async def update_document(
         ).scalar_one_or_none()
         if exists is None:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found"
             )
 
     for field, value in data.items():
@@ -751,6 +762,40 @@ async def delete_document(
     for key in keys:
         storage.delete(key)
     return Message(detail="Document deleted")
+
+
+@router.post("/move", response_model=Message)
+async def move_documents(payload: DocumentMove, db: DbSession, user: CurrentUser) -> Message:
+    """File documents into a folder (or, with a null folder, back at the top level).
+
+    Administrators move anything; other users only what they uploaded.
+    """
+    if payload.collection_id is not None:
+        exists = (
+            await db.execute(
+                select(Collection.id).where(Collection.id == payload.collection_id)
+            )
+        ).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found")
+
+    ids = list(dict.fromkeys(payload.document_ids))
+    documents = list(
+        (await db.execute(select(Document).where(Document.id.in_(ids)))).scalars()
+    )
+    if len(documents) != len(ids):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    denied = [d for d in documents if not _may_modify(user, d)]
+    if denied:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only move documents you uploaded",
+        )
+
+    for document in documents:
+        document.collection_id = payload.collection_id
+    await db.commit()
+    return Message(detail=f"Moved {len(documents)} document(s)")
 
 
 @router.post("/bulk-delete", response_model=Message)

@@ -14,6 +14,7 @@ import type {
   BoilerModelInput,
   CategoryCount,
   Collection,
+  CollectionDetail,
   ConversationDetail,
   Conversation,
   DocumentCategoryItem,
@@ -201,6 +202,10 @@ export interface DocumentQuery {
   search?: string;
   status?: string;
   collection_id?: string;
+  /** With collection_id: also documents in every folder beneath it. */
+  include_subfolders?: boolean;
+  /** Only documents in no folder (the top level). */
+  unfiled?: boolean;
   uploader_id?: string;
   extension?: string;
   tag?: string[];
@@ -302,14 +307,30 @@ export const api = {
   deleteUser: (id: string) =>
     request<{ detail: string }>(`/users/${id}`, { method: "DELETE" }),
 
-  // --- collections ---
+  // --- collections (folders) ---
+  /** The whole folder tree as a flat list; build the hierarchy from parent_id. */
   listCollections: () => request<Collection[]>("/collections"),
-  createCollection: (payload: { name: string; description?: string; color?: string }) =>
-    request<Collection>("/collections", { method: "POST", body: payload }),
-  updateCollection: (id: string, payload: Record<string, unknown>) =>
-    request<Collection>(`/collections/${id}`, { method: "PATCH", body: payload }),
+  getCollection: (id: string) => request<CollectionDetail>(`/collections/${id}`),
+  createCollection: (payload: {
+    name: string;
+    description?: string | null;
+    color?: string;
+    parent_id?: string | null;
+  }) => request<Collection>("/collections", { method: "POST", body: payload }),
+  /** Rename or recolour; pass parent_id (null for the top level) to move the folder. */
+  updateCollection: (
+    id: string,
+    payload: { name?: string; description?: string | null; color?: string; parent_id?: string | null },
+  ) => request<Collection>(`/collections/${id}`, { method: "PATCH", body: payload }),
+  /** Documents and subfolders inside move up to the parent; nothing is destroyed. */
   deleteCollection: (id: string) =>
     request<{ detail: string }>(`/collections/${id}`, { method: "DELETE" }),
+  /** Files documents into a folder; null puts them back at the top level. */
+  moveDocuments: (document_ids: string[], collection_id: string | null) =>
+    request<{ detail: string }>("/documents/move", {
+      method: "POST",
+      body: { document_ids, collection_id },
+    }),
 
   // --- documents ---
   listDocuments: (params: DocumentQuery = {}) =>

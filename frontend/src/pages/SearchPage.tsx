@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FileText, MessageSquareText, Search, Sparkles } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
+import { FolderSelect } from "@/components/Folders";
 import { PageHeader } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
-import { Input, Select } from "@/components/ui/form";
+import { Input } from "@/components/ui/form";
 import {
   Badge,
   Card,
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { ApiError, api } from "@/lib/api";
+import { buildFolderTree } from "@/lib/folders";
 import { cn } from "@/lib/utils";
 import type { AskResponse, SearchHit, SearchResponse } from "@/types";
 
@@ -32,6 +34,7 @@ export function SearchPage() {
     queryKey: ["collections"],
     queryFn: api.listCollections,
   });
+  const tree = useMemo(() => buildFolderTree(collections), [collections]);
 
   const run = useMutation({
     mutationFn: async () => {
@@ -102,18 +105,14 @@ export function SearchPage() {
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
             />
-            <Select
-              className="w-48"
+            {/* A folder filter covers that folder and every subfolder. */}
+            <FolderSelect
+              className="w-56"
+              tree={tree}
               value={collectionId}
-              onChange={(e) => setCollectionId(e.target.value)}
-            >
-              <option value="">All collections</option>
-              {collections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+              onChange={setCollectionId}
+              rootLabel="All folders"
+            />
             <Button type="submit" loading={run.isPending} disabled={!queryText.trim()}>
               {mode === "search" ? "Search" : "Ask"}
             </Button>

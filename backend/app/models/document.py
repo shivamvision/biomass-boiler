@@ -46,7 +46,13 @@ IMAGE_CATEGORY = "image"
 
 
 class Collection(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """A folder / workspace that groups documents."""
+    """A folder in the document centre.
+
+    Folders nest: `parent_id` is NULL for a top-level folder. A document sits in
+    exactly one folder (or none, "unfiled" at the root). The database never
+    deletes a subtree on its own: `ondelete=SET NULL` means an orphaned child
+    would float to the root, and the API moves children up explicitly instead.
+    """
 
     __tablename__ = "collections"
 
@@ -54,10 +60,19 @@ class Collection(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     color: Mapped[str] = mapped_column(String(20), default="slate", nullable=False)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("collections.id", ondelete="SET NULL"), index=True
+    )
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
 
+    parent: Mapped["Collection | None"] = relationship(
+        remote_side="Collection.id", back_populates="children", foreign_keys=[parent_id]
+    )
+    children: Mapped[list["Collection"]] = relationship(
+        back_populates="parent", foreign_keys=[parent_id]
+    )
     documents: Mapped[list["Document"]] = relationship(back_populates="collection")
 
 

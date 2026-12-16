@@ -12,6 +12,7 @@ from app.ai.factory import get_chat_provider, get_embedding_provider
 from app.models.boiler import document_boiler_models
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.schemas.document import AskResponse, SearchHit, SearchRequest, SearchResponse
+from app.services.folders import subtree_ids
 
 ANSWER_SYSTEM_PROMPT = """You are the document assistant for a biomass boiler \
 engineering knowledge base.
@@ -52,7 +53,10 @@ async def semantic_search(
     )
 
     if params.collection_id:
-        stmt = stmt.where(Document.collection_id == params.collection_id)
+        # A folder filter means "this folder and everything beneath it".
+        stmt = stmt.where(
+            Document.collection_id.in_(await subtree_ids(db, params.collection_id))
+        )
     if params.tags:
         stmt = stmt.where(Document.tags.overlap(params.tags))
     if params.boiler_model_id:
@@ -107,7 +111,7 @@ async def ask(db: AsyncSession, params: SearchRequest) -> AskResponse:
             query=params.query,
             answer=(
                 "No indexed document matched that question. Upload a relevant "
-                "document, or widen the collection/tag filters and try again."
+                "document, or widen the folder/tag filters and try again."
             ),
             provider=chat.name,
             model=chat.model,
