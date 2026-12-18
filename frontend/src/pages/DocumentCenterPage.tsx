@@ -1,15 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
   Download,
   FolderInput,
   FolderPlus,
   Inbox,
   Layers,
+  Loader2,
   MoreHorizontal,
   RefreshCw,
   Search as SearchIcon,
   Trash2,
   UploadCloud,
+  UserRound,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -67,6 +70,16 @@ const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "failed", label: "Failed" },
 ];
 
+/** Sort choices, each mapping to the API's sort column and direction. */
+const SORT_OPTIONS: { value: string; label: string; sort: string; order: "asc" | "desc" }[] = [
+  { value: "", label: "Newest first", sort: "created_at", order: "desc" },
+  { value: "oldest", label: "Oldest first", sort: "created_at", order: "asc" },
+  { value: "updated", label: "Recently updated", sort: "updated_at", order: "desc" },
+  { value: "title", label: "Title A–Z", sort: "title", order: "asc" },
+  { value: "largest", label: "Largest first", sort: "size_bytes", order: "desc" },
+  { value: "popular", label: "Most opened", sort: "popular", order: "desc" },
+];
+
 /** What a "Move to…" dialog is moving: some documents, or one folder. */
 type MoveTarget = { kind: "documents"; ids: string[] } | { kind: "folder"; folder: Collection };
 
@@ -84,6 +97,10 @@ export function DocumentCenterPage() {
   const tag = params.get("tag") ?? "";
   const category = params.get("category") ?? "";
   const boilerModelId = params.get("boiler_model") ?? "";
+  const extension = params.get("type") ?? "";
+  const onlyMine = params.get("mine") === "1";
+  const sortKey = params.get("sort") ?? "";
+  const sorting = SORT_OPTIONS.find((o) => o.value === sortKey) ?? SORT_OPTIONS[0];
   // Search scope while inside a folder: everywhere (default) or just this
   // folder and its subfolders. A document filed at the top level must still
   // turn up when searching from deep inside the tree.
@@ -100,6 +117,7 @@ export function DocumentCenterPage() {
   const [editing, setEditing] = useState<DocumentRecord | null>(null);
   const [deleting, setDeleting] = useState<DocumentRecord | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [reindexingFailed, setReindexingFailed] = useState(false);
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -151,16 +169,38 @@ export function DocumentCenterPage() {
     queryFn: () => api.listBoilerModels({ page_size: 200, sort: "name" }),
   });
 
+  const { data: supportedTypes } = useQuery({
+    queryKey: ["supported-types"],
+    queryFn: api.supportedTypes,
+    staleTime: Infinity,
+  });
+  const fileTypes = useMemo(() => Object.keys(supportedTypes ?? {}).sort(), [supportedTypes]);
+
   // With a search or filter active the view flattens, like a file explorer's
   // search: every folder by default, or this folder and everything beneath it
   // when scoped. Otherwise just the documents at this level.
-  const filtering = Boolean(search || status || tag || category || boilerModelId);
+  const filtering = Boolean(
+    search || status || tag || category || boilerModelId || extension || onlyMine,
+  );
   const searchHere = filtering && scopedToFolder && Boolean(folderId);
 
   const documentsQuery = useQuery({
     queryKey: [
       "documents",
-      { page, search, status, folderId, filtering, searchHere, tag, category, boilerModelId },
+      {
+        page,
+        search,
+        status,
+        folderId,
+        filtering,
+        searchHere,
+        tag,
+        category,
+        boilerModelId,
+        extension,
+        onlyMine,
+        sort: sorting.value,
+      },
     ],
     queryFn: () =>
       api.listDocuments({
@@ -174,6 +214,10 @@ export function DocumentCenterPage() {
         tag: tag ? [tag] : undefined,
         category: category || undefined,
         boiler_model_id: boilerModelId || undefined,
+        extension: extension || undefined,
+        uploader_id: onlyMine ? user?.id : undefined,
+        sort: sorting.sort,
+        order: sorting.order,
       }),
     enabled: !folderMissing,
     // Poll while anything is still being indexed so statuses settle on their own.
@@ -183,6 +227,23 @@ export function DocumentCenterPage() {
 
   const documents = documentsQuery.data?.items ?? [];
   const total = documentsQuery.data?.total ?? 0;
+
+  // Indexing health for the whole library, or for this folder and everything
+  // beneath it, so failures surface even when the page in view has none.
+  const countsQuery = useQuery({
+    queryKey: ["documents", "status-counts", folderId],
+    queryFn: () =>
+      api.documentStatusCounts({
+        collection_id: folderId || undefined,
+        include_subfolders: true,
+      }),
+    enabled: !folderMissing,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data && data.pending + data.processing > 0 ? 3000 : false;
+    },
+  });
+  const counts = countsQuery.data;
 
   const allSelected = documents.length > 0 && documents.every((d) => selected.has(d.id));
   const toggleAll = () =>
@@ -211,6 +272,26 @@ export function DocumentCenterPage() {
       invalidate();
     },
     onError: (e) => toast.error("Could not reprocess", asMessage(e)),
+  });
+
+  const bulkReprocess = useMutation({
+    mutationFn: (ids: string[]) => api.bulkReprocessDocuments(ids),
+    onSuccess: (response) => {
+      toast.success(response.detail);
+      setSelected(new Set());
+      invalidate();
+    },
+    onError: (e) => toast.error("Could not re-index", asMessage(e)),
+  });
+
+  const reindexFailed = useMutation({
+    mutationFn: () => api.reindexFailedDocuments({ collection_id: folderId || undefined }),
+    onSuccess: (response) => {
+      toast.success(response.detail, "Statuses update here as the worker gets through them.");
+      setReindexingFailed(false);
+      invalidate();
+    },
+    onError: (e) => toast.error("Could not re-index", asMessage(e)),
   });
 
   const remove = useMutation({
@@ -328,7 +409,20 @@ export function DocumentCenterPage() {
 
   const canModify = (doc: DocumentRecord) => isAdmin || doc.uploader?.id === user?.id;
 
-  const activeFilters = [status, tag, search, category, boilerModelId].filter(Boolean).length;
+  /** Selected documents this user may re-index; images carry no text to index. */
+  const reindexable = documents.filter(
+    (doc) => selected.has(doc.id) && canModify(doc) && !isImageDocument(doc),
+  );
+
+  const activeFilters = [
+    status,
+    tag,
+    search,
+    category,
+    boilerModelId,
+    extension,
+    onlyMine ? "mine" : "",
+  ].filter(Boolean).length;
 
   /** Folder path of a document: relative to this folder when scoped, else from the top. */
   const locationOf = (doc: DocumentRecord): Collection[] =>
@@ -444,6 +538,40 @@ export function DocumentCenterPage() {
             </option>
           ))}
         </Select>
+        <Select
+          className="w-32"
+          value={extension}
+          onChange={(e) => setParam("type", e.target.value)}
+          aria-label="File type"
+        >
+          <option value="">Any type</option>
+          {fileTypes.map((ext) => (
+            <option key={ext} value={ext}>
+              .{ext}
+            </option>
+          ))}
+        </Select>
+        <Button
+          variant={onlyMine ? "default" : "outline"}
+          onClick={() => setParam("mine", onlyMine ? "" : "1")}
+          aria-pressed={onlyMine}
+          title="Only documents you uploaded"
+        >
+          <UserRound />
+          My uploads
+        </Button>
+        <Select
+          className="w-40"
+          value={sorting.value}
+          onChange={(e) => setParam("sort", e.target.value)}
+          aria-label="Sort order"
+        >
+          {SORT_OPTIONS.map((option) => (
+            <option key={option.value || "newest"} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
         {activeFilters > 0 && (
           <Button
             variant="ghost"
@@ -453,6 +581,7 @@ export function DocumentCenterPage() {
               const next = new URLSearchParams();
               if (folderId) next.set("folder", folderId);
               if (scopedToFolder) next.set("scope", "folder");
+              if (sorting.value) next.set("sort", sorting.value);
               setParams(next, { replace: true });
             }}
           >
@@ -461,6 +590,17 @@ export function DocumentCenterPage() {
           </Button>
         )}
       </div>
+
+      {/* Indexing health: failures anywhere in scope, and what is still in flight. */}
+      {counts && (counts.failed > 0 || counts.pending + counts.processing > 0) && (
+        <IndexingSummary
+          counts={counts}
+          scopeLabel={currentFolder ? `in ${currentFolder.name} and its subfolders` : ""}
+          showingFailed={status === "failed"}
+          onShowFailed={() => setParam("status", "failed")}
+          onReindexFailed={isAdmin ? () => setReindexingFailed(true) : undefined}
+        />
+      )}
 
       {/* Folders at this level (hidden while searching: results are flat). */}
       {!filtering && subfolders.length > 0 && (
@@ -531,6 +671,22 @@ export function DocumentCenterPage() {
                   <FolderInput />
                   Move to…
                 </Button>
+                {reindexable.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => bulkReprocess.mutate(reindexable.map((d) => d.id))}
+                    loading={bulkReprocess.isPending}
+                    title={
+                      reindexable.length < selected.size
+                        ? `${reindexable.length} of ${selected.size} can be re-indexed (images and others' uploads are skipped)`
+                        : undefined
+                    }
+                  >
+                    <RefreshCw />
+                    Re-index{reindexable.length < selected.size ? ` (${reindexable.length})` : ""}
+                  </Button>
+                )}
                 {isAdmin && (
                   <Button variant="destructive" size="sm" onClick={() => setBulkDeleting(true)}>
                     <Trash2 />
@@ -876,6 +1032,24 @@ export function DocumentCenterPage() {
       />
 
       <ConfirmDialog
+        open={reindexingFailed}
+        onClose={() => setReindexingFailed(false)}
+        onConfirm={() => reindexFailed.mutate()}
+        loading={reindexFailed.isPending}
+        destructive={false}
+        confirmLabel="Re-index failed"
+        title={`Re-index ${counts?.failed ?? 0} failed document(s)?`}
+        message={
+          <>
+            Every failed document{currentFolder ? ` in ${currentFolder.name} and its subfolders` : ""}{" "}
+            is extracted and embedded again, and any left stalled while indexing is requeued too.
+            Documents that fail for the same reason (a scanned PDF with no text, a corrupt file,
+            an embedding provider that is down) will fail again until the cause is fixed.
+          </>
+        }
+      />
+
+      <ConfirmDialog
         open={bulkDeleting}
         onClose={() => setBulkDeleting(false)}
         onConfirm={() => bulkRemove.mutate()}
@@ -945,6 +1119,66 @@ function LocationCell({
         </span>
       ))}
     </span>
+  );
+}
+
+function IndexingSummary({
+  counts,
+  scopeLabel,
+  showingFailed,
+  onShowFailed,
+  onReindexFailed,
+}: {
+  counts: Record<DocumentStatus, number>;
+  scopeLabel: string;
+  showingFailed: boolean;
+  onShowFailed: () => void;
+  onReindexFailed?: () => void;
+}) {
+  const inFlight = counts.pending + counts.processing;
+  const failed = counts.failed > 0;
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border px-4 py-2.5 text-sm",
+        failed
+          ? "border-destructive/30 bg-destructive/5 text-destructive"
+          : "border-border bg-card text-muted-foreground",
+      )}
+      role="status"
+    >
+      {failed ? (
+        <span className="flex items-center gap-2 font-medium">
+          <AlertCircle className="size-4 shrink-0" />
+          {counts.failed} document{counts.failed === 1 ? "" : "s"} failed to index
+          {scopeLabel ? ` ${scopeLabel}` : ""}.
+        </span>
+      ) : null}
+      {inFlight > 0 && (
+        <span className="flex items-center gap-2">
+          <Loader2 className="size-4 shrink-0 animate-spin" />
+          {counts.processing > 0 && `${counts.processing} indexing`}
+          {counts.processing > 0 && counts.pending > 0 && ", "}
+          {counts.pending > 0 && `${counts.pending} queued`}
+          {!failed && scopeLabel ? ` ${scopeLabel}` : ""}
+        </span>
+      )}
+      {failed && (
+        <div className="ml-auto flex gap-2">
+          {!showingFailed && (
+            <Button variant="outline" size="sm" onClick={onShowFailed}>
+              Show failed
+            </Button>
+          )}
+          {onReindexFailed && (
+            <Button variant="outline" size="sm" onClick={onReindexFailed}>
+              <RefreshCw />
+              Re-index all failed
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

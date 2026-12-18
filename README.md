@@ -16,7 +16,7 @@ biomass-bioler/
 │   │   ├── models/           SQLAlchemy ORM
 │   │   ├── schemas/          Pydantic request/response models
 │   │   └── services/         Storage, extraction, chunking, ingestion, search
-│   ├── scripts/              Offline self-test
+│   ├── scripts/              manage.py (admin tasks), import_tree.py (bulk import), self-test
 │   ├── alembic/              Migrations
 │   └── storage/              Uploaded files (gitignored)
 ├── frontend/                 Admin panel: Vite + React 18 + TypeScript + Tailwind v4
@@ -100,6 +100,27 @@ cd mobile && npm install && npx expo start    # scan the QR code with Expo Go
 ```
 
 See [mobile/README.md](mobile/README.md) for configuration and how offline works.
+
+### Bulk-importing a folder of documents
+
+To load an existing document library (for example a OneDrive folder downloaded
+as a zip and extracted), point the importer at the directory. Every
+subdirectory becomes a folder with the same nesting, and every supported file
+is uploaded into the matching folder:
+
+```bash
+cd backend
+.venv/Scripts/python.exe -m scripts.import_tree "C:/path/to/extracted folder" \
+    --api https://api.example.com --email admin@example.com --dry-run   # preview
+.venv/Scripts/python.exe -m scripts.import_tree "C:/path/to/extracted folder" \
+    --api https://api.example.com --email admin@example.com             # import
+```
+
+The password is prompted for (or read from `BIOMASS_PASSWORD`). Add
+`--into "Boiler Manuals"` to import beneath an existing folder, and
+`--category installation` to file every document under one category.
+Re-running is safe: folders are matched by name and files whose content is
+already indexed are skipped.
 
 ### Upgrading an existing database
 
@@ -259,6 +280,9 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | GET/POST | `/api/v1/documents/{id}/versions` | Version history / upload a replacement file |
 | GET | `/api/v1/documents/{id}/versions/{version_id}/download` | A superseded file |
 | POST | `/api/v1/documents/reindex-all` | Requeue every document — admin |
+| POST | `/api/v1/documents/reindex-failed` | Requeue every failed document, library-wide or under `?collection_id=`; also requeues documents stalled in processing — admin |
+| POST | `/api/v1/documents/bulk-reprocess` | Requeue the given `document_ids` (admin: any; others: own uploads) |
+| GET | `/api/v1/documents/status-counts` | Documents per indexing state, library-wide or under `?collection_id=` |
 | GET | `/api/v1/documents/recently-viewed` | Current user's recently opened documents |
 | GET/PATCH/DELETE | `/api/v1/documents/{id}` | |
 | POST | `/api/v1/documents/{id}/view` | Record an open (mobile) |
@@ -266,7 +290,7 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | GET | `/api/v1/documents/{id}/thumbnail` | WebP cover (PDF page 1 or the image) |
 | GET | `/api/v1/documents/{id}/chunks` | Paginated |
 | GET | `/api/v1/documents/{id}/similar` | Nearest neighbours |
-| POST | `/api/v1/documents/{id}/reprocess` | Re-index |
+| POST | `/api/v1/documents/{id}/reprocess` | Re-index (also allowed for a document stalled in processing for over 30 min) |
 | POST | `/api/v1/documents/bulk-delete` | Admin |
 | GET | `/api/v1/boiler-models`, `/boiler-models/fuel-types` | Search, paginate; non-admins see active models |
 | GET | `/api/v1/boiler-models/{id}` | With per-category document counts, features, specifications |

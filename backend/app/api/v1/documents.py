@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import (
@@ -51,7 +52,11 @@ from app.schemas.document import (
 )
 from app.services.extraction import IMAGE_EXTENSIONS, UPLOADABLE_EXTENSIONS
 from app.services.folders import subtree_ids
-from app.services.ingestion import notify_new_documents
+from app.services.ingestion import (
+    STALE_PROCESSING_MINUTES,
+    notify_new_documents,
+    reclaim_stale_documents,
+)
 from app.services.search import find_similar, for_boiler_model
 from app.services.storage import StorageError, storage
 
@@ -284,6 +289,35 @@ async def recently_viewed(
 # --------------------------------------------------------------------------- #
 # Upload
 # --------------------------------------------------------------------------- #
+@router.get("/status-counts", response_model=dict[str, int])
+async def status_counts(
+    db: DbSession,
+    _: CurrentUser,
+    collection_id: uuid.UUID | None = Query(None, description="Only documents under this folder"),
+    include_subfolders: bool = Query(True, description="With collection_id, count its subfolders too"),
+) -> dict[str, int]:
+    """How many documents sit in each indexing state, library-wide or under one folder.
+
+    The Document Centre uses this to flag failed documents wherever you are in
+    the tree, not only on the page that happens to list them.
+    """
+    filters = []
+    if collection_id is not None:
+        if include_subfolders:
+            filters.append(Document.collection_id.in_(await subtree_ids(db, collection_id)))
+        else:
+            filters.append(Document.collection_id == collection_id)
+    rows = (
+        await db.execute(
+            select(Document.status, func.count()).where(*filters).group_by(Document.status)
+        )
+    ).all()
+    counts = {state.value: 0 for state in DocumentStatus}
+    for state, count in rows:
+        counts[getattr(state, "value", state)] = count
+    return counts
+
+
 @router.post("/upload", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)
 async def upload_documents(
     db: DbSession,
@@ -438,6 +472,23 @@ def _may_modify(user, document: Document) -> bool:
     return user.role == UserRole.ADMIN or document.uploaded_by_id == user.id
 
 
+def _requeueable(document: Document) -> bool:
+    """A document may be re-indexed unless the worker is genuinely busy with it.
+
+    One left in `processing` for longer than the worker's own stale limit was
+    interrupted (a restart, a crash) and may be requeued like a failed one.
+    """
+    if document.status != DocumentStatus.PROCESSING:
+        return True
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALE_PROCESSING_MINUTES)
+    return document.updated_at < cutoff
+
+
+def _requeue(document: Document) -> None:
+    document.status = DocumentStatus.PENDING
+    document.error_message = None
+
+
 @router.get("/{document_id}", response_model=DocumentDetail)
 async def get_document(
     document_id: uuid.UUID, db: DbSession, _: CurrentUser
@@ -590,13 +641,12 @@ async def reprocess_document(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only reprocess documents you uploaded",
         )
-    if document.status == DocumentStatus.PROCESSING:
+    if not _requeueable(document):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="This document is already processing"
         )
 
-    document.status = DocumentStatus.PENDING
-    document.error_message = None
+    _requeue(document)
     await db.commit()
 
     notify_new_documents()
@@ -732,6 +782,79 @@ async def reindex_all(db: DbSession, _: AdminUser) -> Message:
     await db.commit()
     notify_new_documents()
     return Message(detail=f"{result.rowcount or 0} document(s) queued for re-indexing")
+
+
+@router.post("/reindex-failed", response_model=Message)
+async def reindex_failed(
+    db: DbSession,
+    _: AdminUser,
+    collection_id: uuid.UUID | None = Query(None, description="Only documents under this folder"),
+    include_subfolders: bool = Query(True, description="With collection_id, its subfolders too"),
+) -> Message:
+    """Requeue every failed document, library-wide or beneath one folder.
+
+    Documents stuck in `processing` since before the worker's stale limit are
+    requeued as well: they were interrupted, not indexed.
+    """
+    filters = [Document.status == DocumentStatus.FAILED]
+    if collection_id is not None:
+        if include_subfolders:
+            filters.append(Document.collection_id.in_(await subtree_ids(db, collection_id)))
+        else:
+            filters.append(Document.collection_id == collection_id)
+    result = await db.execute(
+        Document.__table__.update()
+        .where(*filters)
+        .values(status=DocumentStatus.PENDING, error_message=None)
+    )
+    await db.commit()
+    failed = result.rowcount or 0
+    stuck = await reclaim_stale_documents()
+    if failed or stuck:
+        notify_new_documents()
+    detail = f"{failed} failed document(s) queued for re-indexing"
+    if stuck:
+        detail += f", plus {stuck} that had stalled while indexing"
+    return Message(detail=detail)
+
+
+@router.post("/bulk-reprocess", response_model=Message)
+async def bulk_reprocess(
+    db: DbSession,
+    user: CurrentUser,
+    document_ids: list[uuid.UUID] = Body(..., embed=True),
+) -> Message:
+    """Requeue the selected documents. Administrators any; other users their own uploads."""
+    ids = list(dict.fromkeys(document_ids))
+    if not ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="No documents were selected"
+        )
+    documents = list(
+        (await db.execute(select(Document).where(Document.id.in_(ids)))).scalars()
+    )
+    if len(documents) != len(ids):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    if any(not _may_modify(user, d) for d in documents):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only re-index documents you uploaded",
+        )
+
+    queued = busy = 0
+    for document in documents:
+        if _requeueable(document):
+            _requeue(document)
+            queued += 1
+        else:
+            busy += 1
+    await db.commit()
+    if queued:
+        notify_new_documents()
+    detail = f"{queued} document(s) queued for re-indexing"
+    if busy:
+        detail += f"; {busy} already indexing"
+    return Message(detail=detail)
 
 
 @router.delete("/{document_id}", response_model=Message)

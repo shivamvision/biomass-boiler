@@ -22,6 +22,7 @@ import type {
   DocumentDetail,
   DocumentRecord,
   DocumentStats,
+  DocumentStatus,
   DocumentVersion,
   FaultStats,
   FaultType,
@@ -347,6 +348,17 @@ export const api = {
     }),
   reprocessDocument: (id: string) =>
     request<{ detail: string }>(`/documents/${id}/reprocess`, { method: "POST" }),
+  bulkReprocessDocuments: (document_ids: string[]) =>
+    request<{ detail: string }>("/documents/bulk-reprocess", {
+      method: "POST",
+      body: { document_ids },
+    }),
+  /** Requeue every failed document, library-wide or beneath one folder (admin). */
+  reindexFailedDocuments: (params: { collection_id?: string } = {}) =>
+    request<{ detail: string }>(`/documents/reindex-failed${query(params)}`, { method: "POST" }),
+  /** Documents per indexing state, library-wide or beneath one folder. */
+  documentStatusCounts: (params: { collection_id?: string; include_subfolders?: boolean } = {}) =>
+    request<Record<DocumentStatus, number>>(`/documents/status-counts${query(params)}`),
   listChunks: (id: string, page = 1, page_size = 10) =>
     request<Page<DocumentChunk>>(`/documents/${id}/chunks${query({ page, page_size })}`),
   similarDocuments: (id: string, limit = 5) =>
