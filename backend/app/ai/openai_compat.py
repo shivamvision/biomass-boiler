@@ -11,11 +11,14 @@ ids as the server names them.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 
 import httpx
 
 from app.ai.base import (
+    AIProviderBusy,
     AIProviderError,
     ChatMessage,
     ChatProvider,
@@ -26,6 +29,18 @@ from app.core.config import settings
 
 _MAX_BATCH = 64
 _TIMEOUT = httpx.Timeout(300.0, connect=30.0)
+
+# Transient refusals are retried in place with exponential backoff before the
+# caller hears about them; a quota that is exhausted for the day is not.
+_RETRY_STATUSES = {429, 502, 503, 504}
+_MAX_ATTEMPTS = 5
+_BACKOFF_SECONDS = (2, 5, 15, 30)
+_MAX_RETRY_AFTER = 60
+# How long callers should wait when a quota is used up and no Retry-After came.
+_QUOTA_PAUSE_SECONDS = 15 * 60
+_QUOTA_WORDS = ("quota", "exhausted", "exceeded", "budget", "limit reached")
+
+logger = logging.getLogger(__name__)
 
 # Qwen3-Embedding is trained to take a one-line instruction on the *query* side
 # only; documents are embedded bare. Other models simply ignore the prefix's
@@ -63,19 +78,56 @@ def _error_detail(response: httpx.Response) -> str:
     return str(error or payload.get("detail") or payload)[:300]
 
 
-async def _post(path: str, body: dict) -> dict:
-    url = f"{_base_url()}{path}"
+def _retry_after(response: httpx.Response) -> float | None:
+    header = response.headers.get("Retry-After")
+    if not header:
+        return None
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            response = await client.post(url, json=body, headers=_headers())
-    except httpx.HTTPError as exc:
-        raise AIProviderError(f"Local AI server unreachable at {url}: {exc}") from exc
-    if response.status_code >= 400:
-        raise AIProviderError(
-            f"Local AI server returned {response.status_code} for {path}: "
-            f"{_error_detail(response)}"
-        )
-    return response.json()
+        return max(0.0, float(header))
+    except ValueError:
+        return None
+
+
+def _is_quota(detail: str) -> bool:
+    lowered = detail.lower()
+    return any(word in lowered for word in _QUOTA_WORDS)
+
+
+async def _post(path: str, body: dict) -> dict:
+    """POST to the server, retrying transient refusals; raise AIProviderBusy if it stays busy."""
+    url = f"{_base_url()}{path}"
+    last_detail = ""
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                response = await client.post(url, json=body, headers=_headers())
+        except httpx.HTTPError as exc:
+            last_detail = f"unreachable: {exc}"
+            if attempt == _MAX_ATTEMPTS:
+                raise AIProviderError(f"Local AI server unreachable at {url}: {exc}") from exc
+            wait = _BACKOFF_SECONDS[min(attempt - 1, len(_BACKOFF_SECONDS) - 1)]
+            logger.warning("Local AI server unreachable (%s); retry %d in %ss", exc, attempt, wait)
+            await asyncio.sleep(wait)
+            continue
+
+        if response.status_code < 400:
+            return response.json()
+
+        detail = _error_detail(response)
+        message = f"Local AI server returned {response.status_code} for {path}: {detail}"
+        if response.status_code not in _RETRY_STATUSES:
+            raise AIProviderError(message)
+
+        retry_after = _retry_after(response)
+        if response.status_code == 429 and _is_quota(detail):
+            # Minutes of retrying will not refill a daily quota: hand back the wait.
+            raise AIProviderBusy(message, retry_after or _QUOTA_PAUSE_SECONDS)
+        if attempt == _MAX_ATTEMPTS:
+            raise AIProviderBusy(message, retry_after or _MAX_RETRY_AFTER)
+        wait = min(retry_after or _BACKOFF_SECONDS[min(attempt - 1, len(_BACKOFF_SECONDS) - 1)], _MAX_RETRY_AFTER)
+        logger.warning("Local AI server returned %s; retry %d in %.0fs", response.status_code, attempt, wait)
+        await asyncio.sleep(wait)
+    raise AIProviderError(f"Local AI server failed for {path}: {last_detail}")  # pragma: no cover
 
 
 class OpenAICompatEmbeddingProvider(EmbeddingProvider):

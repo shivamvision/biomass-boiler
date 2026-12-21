@@ -24,7 +24,7 @@ from pathlib import Path
 
 from sqlalchemy import delete, select, update
 
-from app.ai.base import AIProviderError
+from app.ai.base import AIProviderBusy, AIProviderError
 from app.ai.factory import get_embedding_provider
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
@@ -52,6 +52,26 @@ TEXT_PREVIEW_LIMIT = 200_000
 
 _semaphore = asyncio.Semaphore(MAX_CONCURRENT_INGESTS)
 _wakeup = asyncio.Event()
+# While the AI provider is rate-limited or out of quota the worker holds off
+# until this moment instead of failing every queued document in turn.
+_paused_until: datetime | None = None
+# Never pause for longer than this, whatever the provider asked for.
+MAX_PROVIDER_PAUSE_SECONDS = 60 * 60
+
+
+def provider_paused_for() -> float:
+    """Seconds the worker is still holding off for the AI provider, 0 if it is not."""
+    if _paused_until is None:
+        return 0.0
+    return max(0.0, (_paused_until - datetime.now(timezone.utc)).total_seconds())
+
+
+def _pause_worker(seconds: float) -> None:
+    global _paused_until
+    seconds = min(max(seconds, 5.0), MAX_PROVIDER_PAUSE_SECONDS)
+    until = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    if _paused_until is None or until > _paused_until:
+        _paused_until = until
 
 
 def notify_new_documents() -> None:
@@ -132,6 +152,14 @@ async def ingestion_worker(stop: asyncio.Event) -> None:
     logger.info("Ingestion worker started")
     try:
         while not stop.is_set():
+            pause = provider_paused_for()
+            if pause > 0:
+                logger.info("AI provider busy; ingestion resumes in %.0fs", pause)
+                stop_waiter = asyncio.create_task(stop.wait())
+                await asyncio.wait({stop_waiter}, timeout=pause)
+                stop_waiter.cancel()
+                continue
+
             try:
                 claimed = await claim_pending_documents(MAX_CONCURRENT_INGESTS)
             except Exception:  # noqa: BLE001 - never let the loop die
@@ -183,6 +211,8 @@ async def process_document(document_id: uuid_lib.UUID) -> None:
 
             try:
                 await _run_pipeline(db, document)
+            except AIProviderBusy as exc:
+                await _defer(db, document, str(exc), exc.retry_after)
             except (ExtractionError, StorageError, AIProviderError) as exc:
                 await _fail(db, document, str(exc))
             except Exception as exc:  # noqa: BLE001
@@ -291,6 +321,18 @@ async def attach_thumbnail(document: Document, path: Path) -> str | None:
     previous = document.thumbnail_key
     document.thumbnail_key = stored.storage_key
     return previous
+
+
+async def _defer(db, document: Document, message: str, retry_after: float) -> None:
+    """The provider is busy, not broken: back to the queue, and hold the worker off."""
+    await db.rollback()
+    document.status = DocumentStatus.PENDING
+    document.error_message = f"Waiting for the AI provider: {message}"[:2000]
+    await db.commit()
+    _pause_worker(retry_after)
+    logger.warning(
+        "Ingestion of %s deferred for %.0fs: %s", document.id, provider_paused_for(), message
+    )
 
 
 async def _fail(db, document: Document, message: str) -> None:

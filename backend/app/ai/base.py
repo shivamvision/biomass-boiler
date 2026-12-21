@@ -25,6 +25,18 @@ class AIProviderError(RuntimeError):
     """Raised when an upstream provider fails or is misconfigured."""
 
 
+class AIProviderBusy(AIProviderError):
+    """The provider refused for now (rate limit, exhausted quota, overloaded).
+
+    Nothing is wrong with the document: it should be tried again after
+    `retry_after` seconds rather than marked failed.
+    """
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class EmbeddingProvider(ABC):
     name: str
     model: str

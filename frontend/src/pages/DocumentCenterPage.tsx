@@ -843,9 +843,12 @@ export function DocumentCenterPage() {
                       </td>
                       <td className="px-2 py-3">
                         <StatusBadge status={doc.status} />
-                        {doc.status === "failed" && doc.error_message && (
+                        {doc.error_message && (doc.status === "failed" || doc.status === "pending") && (
                           <p
-                            className="mt-1 max-w-56 truncate text-xs text-destructive"
+                            className={cn(
+                              "mt-1 max-w-56 truncate text-xs",
+                              doc.status === "failed" ? "text-destructive" : "text-muted-foreground",
+                            )}
                             title={doc.error_message}
                           >
                             {doc.error_message}

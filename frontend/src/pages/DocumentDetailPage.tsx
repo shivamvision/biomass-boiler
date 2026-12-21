@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  Clock,
   ArrowLeft,
   Download,
   Hash,
@@ -222,6 +223,19 @@ export function DocumentDetailPage() {
           )}
         </div>
       </div>
+
+      {doc.status === "pending" && doc.error_message && (
+        <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-4">
+          <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 text-sm">
+            <p className="font-medium">Queued, waiting to retry</p>
+            <p className="mt-0.5 break-words text-muted-foreground">{doc.error_message}</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              The worker retries on its own once the AI provider accepts requests again.
+            </p>
+          </div>
+        </div>
+      )}
 
       {doc.status === "failed" && doc.error_message && (
         <div className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4">
