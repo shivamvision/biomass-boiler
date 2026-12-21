@@ -9,7 +9,7 @@ biomass-bioler/
 ├── docker-compose.yml        Postgres 17 + pgvector
 ├── backend/                  FastAPI (Python 3.12+)
 │   ├── app/
-│   │   ├── ai/               Provider abstraction (Gemini / Claude / Voyage)
+│   │   ├── ai/               Provider abstraction (Gemini / Claude / Voyage / OpenAI-compatible)
 │   │   ├── api/v1/           Routes: auth, users, collections, documents, search, stats
 │   │   ├── core/             Config, security, runtime
 │   │   ├── db/               Engine + session
@@ -165,6 +165,13 @@ two independent providers**, each selected by the single `AI_PROFILE` switch:
 | --- | --- | --- |
 | `gemini` (testing) | `gemini-embedding-001` | `gemini-2.5-pro` |
 | `production` (live) | Voyage `voyage-3-large` | `claude-opus-5` |
+| `local` (self-hosted) | `qwen3-embedding:0.6b` | `qwen-qwen3-32b-instruct` |
+
+The `local` profile talks to any OpenAI-compatible server through the
+`LOCAL_AI_*` settings: the ModelGateway in front of the GPU server, or vLLM,
+Ollama or LiteLLM directly. Nothing leaves your network and there is no
+per-token cost. Qwen3-Embedding-0.6B returns 1024-wide vectors natively; a
+wider Matryoshka model is truncated and renormalised to fit.
 
 Voyage AI is Anthropic's recommended embedding partner, which is why it pairs
 with Claude on the live profile. Both embedding models are asked for

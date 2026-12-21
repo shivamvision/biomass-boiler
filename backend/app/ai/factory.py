@@ -2,6 +2,7 @@
 
     AI_PROFILE=gemini      -> Gemini embeddings + Gemini chat      (testing)
     AI_PROFILE=production  -> Voyage embeddings + Claude chat      (live)
+    AI_PROFILE=local       -> self-hosted OpenAI-compatible server (Qwen via the ModelGateway)
 
 Swapping profiles is an env change only; nothing else in the codebase imports a
 concrete provider.  Note that changing the *embedding* provider invalidates
@@ -22,6 +23,10 @@ def get_embedding_provider() -> EmbeddingProvider:
         from app.ai.voyage import VoyageEmbeddingProvider
 
         return VoyageEmbeddingProvider()
+    if settings.AI_PROFILE == "local":
+        from app.ai.openai_compat import OpenAICompatEmbeddingProvider
+
+        return OpenAICompatEmbeddingProvider()
 
     from app.ai.gemini import GeminiEmbeddingProvider
 
@@ -34,6 +39,10 @@ def get_chat_provider() -> ChatProvider:
         from app.ai.claude import ClaudeChatProvider
 
         return ClaudeChatProvider()
+    if settings.AI_PROFILE == "local":
+        from app.ai.openai_compat import OpenAICompatChatProvider
+
+        return OpenAICompatChatProvider()
 
     from app.ai.gemini import GeminiChatProvider
 

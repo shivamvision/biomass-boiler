@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 100
 
     # --- AI ---
-    AI_PROFILE: Literal["gemini", "production"] = "gemini"
+    AI_PROFILE: Literal["gemini", "production", "local"] = "gemini"
     GEMINI_API_KEY: str = ""
     GEMINI_CHAT_MODEL: str = "gemini-2.5-pro"
     GEMINI_EMBED_MODEL: str = "gemini-embedding-001"
@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     ANTHROPIC_CHAT_MODEL: str = "claude-opus-5"
     VOYAGE_API_KEY: str = ""
     VOYAGE_EMBED_MODEL: str = "voyage-3-large"
+    # `local`: any OpenAI-compatible server (the ModelGateway, vLLM, Ollama, LiteLLM).
+    LOCAL_AI_BASE_URL: str = ""  # e.g. https://modelgateway.example.com/v1
+    LOCAL_AI_API_KEY: str = ""
+    LOCAL_AI_CHAT_MODEL: str = "qwen-qwen3-32b-instruct"
+    LOCAL_AI_EMBED_MODEL: str = "qwen3-embedding:0.6b"
     EMBEDDING_DIM: int = 1024
     EMBED_BATCH_SIZE: int = 64
 
