@@ -23,11 +23,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.ai.base import AIProviderBusy, AIProviderError
 from app.ai.factory import get_embedding_provider
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
+from app.models.account import AppSetting
 from app.models.document import Document, DocumentChunk, DocumentStatus
 from app.services.chunking import chunk_pages
 from app.services.extraction import (
@@ -57,6 +59,46 @@ _wakeup = asyncio.Event()
 _paused_until: datetime | None = None
 # Never pause for longer than this, whatever the provider asked for.
 MAX_PROVIDER_PAUSE_SECONDS = 60 * 60
+
+
+# Administrators can stop indexing from the Document Centre. The flag lives in
+# app_settings so every API process sees it and it survives a restart.
+INDEXING_SETTING_KEY = "indexing"
+
+
+class IndexingStopped(Exception):
+    """Raised inside the pipeline when an administrator paused indexing mid-document."""
+
+
+async def indexing_paused(db=None) -> bool:
+    if db is not None:
+        setting = await db.get(AppSetting, INDEXING_SETTING_KEY)
+        return bool(setting and setting.value.get("paused"))
+    async with AsyncSessionLocal() as session:
+        return await indexing_paused(session)
+
+
+async def indexing_pause_info(db) -> dict:
+    setting = await db.get(AppSetting, INDEXING_SETTING_KEY)
+    return dict(setting.value) if setting else {}
+
+
+async def set_indexing_paused(db, paused: bool, *, by: str | None = None) -> dict:
+    """Pause or resume indexing for every API process; returns the stored state."""
+    value = {"paused": paused}
+    if paused:
+        value["paused_at"] = datetime.now(timezone.utc).isoformat()
+        if by:
+            value["paused_by"] = by
+    await db.execute(
+        insert(AppSetting)
+        .values(key=INDEXING_SETTING_KEY, value=value)
+        .on_conflict_do_update(index_elements=["key"], set_={"value": value})
+    )
+    await db.commit()
+    if not paused:
+        notify_new_documents()
+    return value
 
 
 def provider_paused_for() -> float:
@@ -161,7 +203,10 @@ async def ingestion_worker(stop: asyncio.Event) -> None:
                 continue
 
             try:
-                claimed = await claim_pending_documents(MAX_CONCURRENT_INGESTS)
+                if await indexing_paused():
+                    claimed = []  # stopped by an administrator: idle until resumed
+                else:
+                    claimed = await claim_pending_documents(MAX_CONCURRENT_INGESTS)
             except Exception:  # noqa: BLE001 - never let the loop die
                 logger.exception("Could not claim pending documents")
                 claimed = []
@@ -213,6 +258,8 @@ async def process_document(document_id: uuid_lib.UUID) -> None:
                 await _run_pipeline(db, document)
             except AIProviderBusy as exc:
                 await _defer(db, document, str(exc), exc.retry_after)
+            except IndexingStopped:
+                await _requeue(db, document, "Indexing was stopped by an administrator")
             except (ExtractionError, StorageError, AIProviderError) as exc:
                 await _fail(db, document, str(exc))
             except Exception as exc:  # noqa: BLE001
@@ -236,10 +283,12 @@ async def _run_pipeline(db, document: Document) -> None:
     if not chunks:
         raise ExtractionError("Document produced no chunks")
 
-    # 3. Embed in batches
+    # 3. Embed in batches, checking between batches that nobody pressed Stop.
     vectors: list[list[float]] = []
     batch_size = max(1, settings.EMBED_BATCH_SIZE)
     for start in range(0, len(chunks), batch_size):
+        if start and await indexing_paused(db):
+            raise IndexingStopped
         batch = [c.content for c in chunks[start : start + batch_size]]
         vectors.extend(await embedder.embed_documents(batch))
 
@@ -323,12 +372,18 @@ async def attach_thumbnail(document: Document, path: Path) -> str | None:
     return previous
 
 
-async def _defer(db, document: Document, message: str, retry_after: float) -> None:
-    """The provider is busy, not broken: back to the queue, and hold the worker off."""
+async def _requeue(db, document: Document, note: str) -> None:
+    """Back to the queue with a note; nothing is wrong with the document itself."""
     await db.rollback()
     document.status = DocumentStatus.PENDING
-    document.error_message = f"Waiting for the AI provider: {message}"[:2000]
+    document.error_message = note[:2000]
     await db.commit()
+    logger.info("Ingestion of %s requeued: %s", document.id, note)
+
+
+async def _defer(db, document: Document, message: str, retry_after: float) -> None:
+    """The provider is busy, not broken: back to the queue, and hold the worker off."""
+    await _requeue(db, document, f"Waiting for the AI provider: {message}")
     _pause_worker(retry_after)
     logger.warning(
         "Ingestion of %s deferred for %.0fs: %s", document.id, provider_paused_for(), message

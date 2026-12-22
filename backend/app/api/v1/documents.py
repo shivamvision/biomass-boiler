@@ -45,6 +45,7 @@ from app.schemas.document import (
     DocumentRead,
     DocumentUpdate,
     DocumentVersionRead,
+    IndexingState,
     RecentlyViewed,
     SearchHit,
     UploadResponse,
@@ -54,8 +55,11 @@ from app.services.extraction import IMAGE_EXTENSIONS, UPLOADABLE_EXTENSIONS
 from app.services.folders import subtree_ids
 from app.services.ingestion import (
     STALE_PROCESSING_MINUTES,
+    indexing_pause_info,
     notify_new_documents,
+    provider_paused_for,
     reclaim_stale_documents,
+    set_indexing_paused,
 )
 from app.services.search import find_similar, for_boiler_model
 from app.services.storage import StorageError, storage
@@ -289,18 +293,9 @@ async def recently_viewed(
 # --------------------------------------------------------------------------- #
 # Upload
 # --------------------------------------------------------------------------- #
-@router.get("/status-counts", response_model=dict[str, int])
-async def status_counts(
-    db: DbSession,
-    _: CurrentUser,
-    collection_id: uuid.UUID | None = Query(None, description="Only documents under this folder"),
-    include_subfolders: bool = Query(True, description="With collection_id, count its subfolders too"),
-) -> dict[str, int]:
-    """How many documents sit in each indexing state, library-wide or under one folder.
-
-    The Document Centre uses this to flag failed documents wherever you are in
-    the tree, not only on the page that happens to list them.
-    """
+async def _indexing_state(
+    db, collection_id: uuid.UUID | None = None, include_subfolders: bool = True
+) -> IndexingState:
     filters = []
     if collection_id is not None:
         if include_subfolders:
@@ -315,7 +310,45 @@ async def status_counts(
     counts = {state.value: 0 for state in DocumentStatus}
     for state, count in rows:
         counts[getattr(state, "value", state)] = count
-    return counts
+    pause = await indexing_pause_info(db)
+    return IndexingState(
+        **counts,
+        paused=bool(pause.get("paused")),
+        paused_at=pause.get("paused_at"),
+        paused_by=pause.get("paused_by"),
+        provider_wait_seconds=int(provider_paused_for()),
+    )
+
+
+@router.get("/status-counts", response_model=IndexingState)
+async def status_counts(
+    db: DbSession,
+    _: CurrentUser,
+    collection_id: uuid.UUID | None = Query(None, description="Only documents under this folder"),
+    include_subfolders: bool = Query(True, description="With collection_id, count its subfolders too"),
+) -> IndexingState:
+    """How many documents sit in each indexing state, library-wide or under one folder,
+    and whether indexing is stopped.
+
+    The Document Centre uses this to flag failed documents wherever you are in
+    the tree, not only on the page that happens to list them.
+    """
+    return await _indexing_state(db, collection_id, include_subfolders)
+
+
+@router.post("/indexing/pause", response_model=IndexingState)
+async def pause_indexing(db: DbSession, user: AdminUser) -> IndexingState:
+    """Stop indexing. Queued documents keep their place; documents being indexed
+    go back to the queue at their next batch. Nothing is lost."""
+    await set_indexing_paused(db, True, by=user.full_name or user.email)
+    return await _indexing_state(db)
+
+
+@router.post("/indexing/resume", response_model=IndexingState)
+async def resume_indexing(db: DbSession, _: AdminUser) -> IndexingState:
+    """Let the worker pick up the queue again."""
+    await set_indexing_paused(db, False)
+    return await _indexing_state(db)
 
 
 @router.post("/upload", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)

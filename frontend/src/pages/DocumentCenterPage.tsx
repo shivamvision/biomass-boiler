@@ -8,6 +8,8 @@ import {
   Layers,
   Loader2,
   MoreHorizontal,
+  Pause,
+  Play,
   RefreshCw,
   Search as SearchIcon,
   Trash2,
@@ -57,7 +59,7 @@ import type {
   Collection,
   DocumentCategory,
   DocumentRecord,
-  DocumentStatus,
+  IndexingState,
 } from "@/types";
 
 const PAGE_SIZE = 15;
@@ -240,10 +242,28 @@ export function DocumentCenterPage() {
     enabled: !folderMissing,
     refetchInterval: (query) => {
       const data = query.state.data;
-      return data && data.pending + data.processing > 0 ? 3000 : false;
+      return data && (data.pending + data.processing > 0 || data.paused) ? 3000 : false;
     },
   });
   const counts = countsQuery.data;
+
+  const pauseIndexing = useMutation({
+    mutationFn: () => api.pauseIndexing(),
+    onSuccess: () => {
+      toast.success("Indexing stopped", "Queued documents keep their place until you resume.");
+      invalidate();
+    },
+    onError: (e) => toast.error("Could not stop indexing", asMessage(e)),
+  });
+
+  const resumeIndexing = useMutation({
+    mutationFn: () => api.resumeIndexing(),
+    onSuccess: () => {
+      toast.success("Indexing resumed");
+      invalidate();
+    },
+    onError: (e) => toast.error("Could not resume indexing", asMessage(e)),
+  });
 
   const allSelected = documents.length > 0 && documents.every((d) => selected.has(d.id));
   const toggleAll = () =>
@@ -592,13 +612,16 @@ export function DocumentCenterPage() {
       </div>
 
       {/* Indexing health: failures anywhere in scope, and what is still in flight. */}
-      {counts && (counts.failed > 0 || counts.pending + counts.processing > 0) && (
+      {counts && (counts.failed > 0 || counts.pending + counts.processing > 0 || counts.paused) && (
         <IndexingSummary
           counts={counts}
           scopeLabel={currentFolder ? `in ${currentFolder.name} and its subfolders` : ""}
           showingFailed={status === "failed"}
           onShowFailed={() => setParam("status", "failed")}
           onReindexFailed={isAdmin ? () => setReindexingFailed(true) : undefined}
+          onStop={isAdmin ? () => pauseIndexing.mutate() : undefined}
+          onResume={isAdmin ? () => resumeIndexing.mutate() : undefined}
+          busy={pauseIndexing.isPending || resumeIndexing.isPending}
         />
       )}
 
@@ -1131,15 +1154,22 @@ function IndexingSummary({
   showingFailed,
   onShowFailed,
   onReindexFailed,
+  onStop,
+  onResume,
+  busy,
 }: {
-  counts: Record<DocumentStatus, number>;
+  counts: IndexingState;
   scopeLabel: string;
   showingFailed: boolean;
   onShowFailed: () => void;
   onReindexFailed?: () => void;
+  onStop?: () => void;
+  onResume?: () => void;
+  busy?: boolean;
 }) {
   const inFlight = counts.pending + counts.processing;
   const failed = counts.failed > 0;
+  const waiting = counts.provider_wait_seconds > 0;
   return (
     <div
       className={cn(
@@ -1157,30 +1187,48 @@ function IndexingSummary({
           {scopeLabel ? ` ${scopeLabel}` : ""}.
         </span>
       ) : null}
-      {inFlight > 0 && (
+      {counts.paused ? (
         <span className="flex items-center gap-2">
-          <Loader2 className="size-4 shrink-0 animate-spin" />
+          <Pause className="size-4 shrink-0" />
+          Indexing stopped{counts.paused_by ? ` by ${counts.paused_by}` : ""}
+          {inFlight > 0 ? `, ${inFlight} waiting in the queue` : ""}.
+        </span>
+      ) : inFlight > 0 ? (
+        <span className="flex items-center gap-2">
+          <Loader2 className={cn("size-4 shrink-0", !waiting && "animate-spin")} />
           {counts.processing > 0 && `${counts.processing} indexing`}
           {counts.processing > 0 && counts.pending > 0 && ", "}
           {counts.pending > 0 && `${counts.pending} queued`}
           {!failed && scopeLabel ? ` ${scopeLabel}` : ""}
+          {waiting &&
+            ` · AI provider rate-limited, retrying in ${Math.ceil(counts.provider_wait_seconds / 60)} min`}
         </span>
-      )}
-      {failed && (
-        <div className="ml-auto flex gap-2">
-          {!showingFailed && (
-            <Button variant="outline" size="sm" onClick={onShowFailed}>
-              Show failed
-            </Button>
-          )}
-          {onReindexFailed && (
-            <Button variant="outline" size="sm" onClick={onReindexFailed}>
-              <RefreshCw />
-              Re-index all failed
-            </Button>
-          )}
-        </div>
-      )}
+      ) : null}
+      <div className="ml-auto flex gap-2">
+        {failed && !showingFailed && (
+          <Button variant="outline" size="sm" onClick={onShowFailed}>
+            Show failed
+          </Button>
+        )}
+        {failed && onReindexFailed && (
+          <Button variant="outline" size="sm" onClick={onReindexFailed}>
+            <RefreshCw />
+            Re-index all failed
+          </Button>
+        )}
+        {counts.paused && onResume && (
+          <Button variant="outline" size="sm" onClick={onResume} loading={busy}>
+            <Play />
+            Resume indexing
+          </Button>
+        )}
+        {!counts.paused && inFlight > 0 && onStop && (
+          <Button variant="outline" size="sm" onClick={onStop} loading={busy}>
+            <Pause />
+            Stop indexing
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -1386,4 +1434,3 @@ function EditDocumentDialog({
   );
 }
 
-export type { DocumentStatus };

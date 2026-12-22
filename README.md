@@ -289,7 +289,8 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | POST | `/api/v1/documents/reindex-all` | Requeue every document — admin |
 | POST | `/api/v1/documents/reindex-failed` | Requeue every failed document, library-wide or under `?collection_id=`; also requeues documents stalled in processing — admin |
 | POST | `/api/v1/documents/bulk-reprocess` | Requeue the given `document_ids` (admin: any; others: own uploads) |
-| GET | `/api/v1/documents/status-counts` | Documents per indexing state, library-wide or under `?collection_id=` |
+| GET | `/api/v1/documents/status-counts` | Documents per indexing state (library-wide or under `?collection_id=`), plus whether indexing is stopped |
+| POST | `/api/v1/documents/indexing/pause`, `/indexing/resume` | Stop / resume the ingestion worker in every API process; queued documents keep their place — admin |
 | GET | `/api/v1/documents/recently-viewed` | Current user's recently opened documents |
 | GET/PATCH/DELETE | `/api/v1/documents/{id}` | |
 | POST | `/api/v1/documents/{id}/view` | Record an open (mobile) |

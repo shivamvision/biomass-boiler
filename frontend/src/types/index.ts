@@ -152,6 +152,19 @@ export interface DocumentRecord {
   boiler_models: BoilerModelBrief[];
 }
 
+/** Documents per indexing state, plus whether an admin has stopped the worker. */
+export interface IndexingState {
+  pending: number;
+  processing: number;
+  ready: number;
+  failed: number;
+  paused: boolean;
+  paused_at: string | null;
+  paused_by: string | null;
+  /** Seconds the API is still holding off for a rate-limited AI provider. */
+  provider_wait_seconds: number;
+}
+
 export interface CategoryCount {
   value: DocumentCategory;
   label: string;

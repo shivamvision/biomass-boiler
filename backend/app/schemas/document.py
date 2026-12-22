@@ -60,6 +60,21 @@ class CollectionDetail(CollectionRead):
     children: list[CollectionRead] = []
 
 
+class IndexingState(BaseModel):
+    """Documents per indexing state, plus whether the worker is stopped."""
+
+    pending: int = 0
+    processing: int = 0
+    ready: int = 0
+    failed: int = 0
+    # Set by an administrator from the Document Centre; the worker then idles.
+    paused: bool = False
+    paused_at: datetime | None = None
+    paused_by: str | None = None
+    # Seconds this API process is still holding off for a rate-limited AI provider.
+    provider_wait_seconds: int = 0
+
+
 class DocumentMove(BaseModel):
     document_ids: list[uuid.UUID] = Field(min_length=1)
     # null files the documents at the top level ("Unfiled").

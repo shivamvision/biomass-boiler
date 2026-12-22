@@ -7,6 +7,8 @@ import {
   Clock,
   Flame,
   ImageOff,
+  Pause,
+  Play,
   RefreshCw,
   XCircle,
 } from "lucide-react";
@@ -43,6 +45,15 @@ export function KnowledgePage() {
     refetchInterval: 15_000,
   });
   const providersQuery = useQuery({ queryKey: ["providers"], queryFn: api.providers });
+  const indexingQuery = useQuery({
+    queryKey: ["documents", "status-counts", ""],
+    queryFn: () => api.documentStatusCounts(),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data && (data.pending + data.processing > 0 || data.paused) ? 3000 : false;
+    },
+  });
+  const indexing = indexingQuery.data;
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["knowledge-stats"] });
@@ -57,6 +68,15 @@ export function KnowledgePage() {
       invalidate();
     },
     onError: (e) => toast.error("Could not queue", asMessage(e)),
+  });
+
+  const toggleIndexing = useMutation({
+    mutationFn: (paused: boolean) => (paused ? api.pauseIndexing() : api.resumeIndexing()),
+    onSuccess: (_state, paused) => {
+      toast.success(paused ? "Indexing stopped" : "Indexing resumed");
+      invalidate();
+    },
+    onError: (e) => toast.error("Could not change indexing", asMessage(e)),
   });
 
   const reindexAll = useMutation({
@@ -78,14 +98,37 @@ export function KnowledgePage() {
         title="AI Knowledge Management"
         description="What the assistant can answer from. Only indexed documents are searched; images and files without a text layer are stored for viewing only."
         actions={
-          <Button
-            variant="outline"
-            onClick={() => setConfirmReindex(true)}
-            disabled={!stats?.documents}
-          >
-            <RefreshCw />
-            Re-index everything
-          </Button>
+          <>
+            {indexing?.paused ? (
+              <Button
+                variant="outline"
+                onClick={() => toggleIndexing.mutate(false)}
+                loading={toggleIndexing.isPending}
+              >
+                <Play />
+                Resume indexing
+              </Button>
+            ) : (
+              working && (
+                <Button
+                  variant="outline"
+                  onClick={() => toggleIndexing.mutate(true)}
+                  loading={toggleIndexing.isPending}
+                >
+                  <Pause />
+                  Stop indexing
+                </Button>
+              )
+            )}
+            <Button
+              variant="outline"
+              onClick={() => setConfirmReindex(true)}
+              disabled={!stats?.documents || indexing?.paused}
+            >
+              <RefreshCw />
+              Re-index everything
+            </Button>
+          </>
         }
       />
 
