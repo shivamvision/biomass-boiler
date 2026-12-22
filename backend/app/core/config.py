@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     LOCAL_AI_API_KEY: str = ""
     LOCAL_AI_CHAT_MODEL: str = "qwen-qwen3-32b-instruct"
     LOCAL_AI_EMBED_MODEL: str = "qwen3-embedding:0.6b"
+    # Pace embedding requests under the server's tokens-per-minute limit, per API
+    # process (divide the limit by GUNICORN_WORKERS). 0 = send as fast as allowed.
+    LOCAL_AI_TOKENS_PER_MINUTE: int = 0
     EMBEDDING_DIM: int = 1024
     EMBED_BATCH_SIZE: int = 64
 

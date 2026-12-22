@@ -171,7 +171,10 @@ The `local` profile talks to any OpenAI-compatible server through the
 `LOCAL_AI_*` settings: the ModelGateway in front of the GPU server, or vLLM,
 Ollama or LiteLLM directly. Nothing leaves your network and there is no
 per-token cost. Qwen3-Embedding-0.6B returns 1024-wide vectors natively; a
-wider Matryoshka model is truncated and renormalised to fit.
+wider Matryoshka model is truncated and renormalised to fit. If the gateway
+enforces a tokens-per-minute limit, set `LOCAL_AI_TOKENS_PER_MINUTE` to that
+limit divided by the number of API processes and the indexer paces itself
+under it; interrupted documents resume from the last embedded chunk either way.
 
 Voyage AI is Anthropic's recommended embedding partner, which is why it pairs
 with Claude on the live profile. Both embedding models are asked for

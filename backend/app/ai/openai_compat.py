@@ -31,16 +31,51 @@ _MAX_BATCH = 64
 _TIMEOUT = httpx.Timeout(300.0, connect=30.0)
 
 # Transient refusals are retried in place with exponential backoff before the
-# caller hears about them; a quota that is exhausted for the day is not.
+# caller hears about them; a quota that is exhausted for the day is not. A
+# per-minute rate limit is worth waiting out for several minutes: handing the
+# document back costs far more than the wait.
 _RETRY_STATUSES = {429, 502, 503, 504}
-_MAX_ATTEMPTS = 5
-_BACKOFF_SECONDS = (2, 5, 15, 30)
-_MAX_RETRY_AFTER = 60
+_MAX_ATTEMPTS = 12
+_BACKOFF_SECONDS = (2, 5, 15, 30, 60)
+_MAX_RETRY_AFTER = 120
 # How long callers should wait when a quota is used up and no Retry-After came.
 _QUOTA_PAUSE_SECONDS = 15 * 60
 _QUOTA_WORDS = ("quota", "exhausted", "exceeded", "budget", "limit reached")
 
 logger = logging.getLogger(__name__)
+
+# Roughly how many characters make one token for the manuals' languages; used
+# to pace requests under LOCAL_AI_TOKENS_PER_MINUTE before the server has to
+# refuse them.
+_CHARS_PER_TOKEN = 3
+
+
+class _TokenBudget:
+    """Sliding one-minute window of estimated tokens sent from this process."""
+
+    def __init__(self) -> None:
+        self._sent: list[tuple[float, int]] = []
+        self._lock = asyncio.Lock()
+
+    async def reserve(self, tokens: int) -> None:
+        budget = settings.LOCAL_AI_TOKENS_PER_MINUTE
+        if budget <= 0:
+            return
+        loop = asyncio.get_running_loop()
+        async with self._lock:
+            while True:
+                now = loop.time()
+                self._sent = [(t, n) for t, n in self._sent if now - t < 60]
+                used = sum(n for _, n in self._sent)
+                if not self._sent or used + tokens <= budget:
+                    self._sent.append((now, tokens))
+                    return
+                wait = 60 - (now - self._sent[0][0]) + 0.1
+                logger.info("Pacing: %d tokens in flight this minute, waiting %.0fs", used, wait)
+                await asyncio.sleep(wait)
+
+
+_budget = _TokenBudget()
 
 # Qwen3-Embedding is trained to take a one-line instruction on the *query* side
 # only; documents are embedded bare. Other models simply ignore the prefix's
@@ -155,6 +190,7 @@ class OpenAICompatEmbeddingProvider(EmbeddingProvider):
         vectors: list[list[float]] = []
         for start in range(0, len(texts), _MAX_BATCH):
             batch = texts[start : start + _MAX_BATCH]
+            await _budget.reserve(sum(len(text) for text in batch) // _CHARS_PER_TOKEN + len(batch))
             payload = await _post("/embeddings", {"model": self.model, "input": batch})
             data = payload.get("data")
             if not isinstance(data, list) or len(data) != len(batch):

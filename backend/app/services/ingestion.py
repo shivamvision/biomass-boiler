@@ -283,21 +283,87 @@ async def _run_pipeline(db, document: Document) -> None:
     if not chunks:
         raise ExtractionError("Document produced no chunks")
 
-    # 3. Embed in batches, checking between batches that nobody pressed Stop.
-    vectors: list[list[float]] = []
-    batch_size = max(1, settings.EMBED_BATCH_SIZE)
-    for start in range(0, len(chunks), batch_size):
-        if start and await indexing_paused(db):
-            raise IndexingStopped
-        batch = [c.content for c in chunks[start : start + batch_size]]
-        vectors.extend(await embedder.embed_documents(batch))
-
-    if len(vectors) != len(chunks):
-        raise AIProviderError(
-            f"Embedding provider returned {len(vectors)} vectors for {len(chunks)} chunks"
+    # 3. Embed in batches. Vectors an earlier, interrupted run already saved
+    #    with this same model are reused, so a large document that was sent
+    #    back to the queue (rate limit, Stop, restart) picks up where it left
+    #    off instead of starting from chunk one.
+    model_tag = f"{embedder.name}:{embedder.model}"
+    vectors: list[list[float] | None] = [None] * len(chunks)
+    if document.embedding_model == model_tag:
+        saved = await _saved_vectors(db, document)
+        for position, chunk in enumerate(chunks):
+            vectors[position] = saved.get((chunk.index, chunk.content))
+    todo = [position for position, vector in enumerate(vectors) if vector is None]
+    if todo and len(todo) < len(chunks):
+        logger.info(
+            "Resuming %s: %d of %d chunks already embedded", document.id, len(chunks) - len(todo), len(chunks)
         )
 
-    # 4. Replace any previous vectors, then insert the new ones
+    batch_size = max(1, settings.EMBED_BATCH_SIZE)
+    started = False
+    try:
+        for start in range(0, len(todo), batch_size):
+            if started and await indexing_paused(db):
+                raise IndexingStopped
+            positions = todo[start : start + batch_size]
+            embedded = await embedder.embed_documents([chunks[p].content for p in positions])
+            if len(embedded) != len(positions):
+                raise AIProviderError(
+                    f"Embedding provider returned {len(embedded)} vectors for {len(positions)} chunks"
+                )
+            for position, vector in zip(positions, embedded, strict=True):
+                vectors[position] = vector
+            started = True
+    except (AIProviderBusy, IndexingStopped):
+        # Keep what was embedded so far; the document is going back to the queue.
+        await _save_chunks(db, document, chunks, vectors, model_tag)
+        raise
+
+    # 4. Replace any previous vectors with the complete set
+    await _save_chunks(db, document, chunks, vectors, model_tag, commit=False)
+
+    full_text = "\n\n".join(pages)
+    document.extracted_text = full_text[:TEXT_PREVIEW_LIMIT]
+    document.char_count = len(full_text)
+    document.chunk_count = len(chunks)
+    document.page_count = meta.get("page_count") or (len(pages) if len(pages) > 1 else None)
+    document.embedding_model = model_tag
+    document.doc_metadata = {**(document.doc_metadata or {}), **meta}
+    document.status = DocumentStatus.READY
+    document.error_message = None
+    document.processed_at = datetime.now(timezone.utc)
+    replaced_thumbnail = await attach_thumbnail(document, path)
+
+    await db.commit()
+    if replaced_thumbnail:
+        storage.delete(replaced_thumbnail)
+    logger.info("Indexed document %s (%d chunks)", document.id, len(chunks))
+
+
+async def _saved_vectors(db, document: Document) -> dict[tuple[int, str], list[float]]:
+    """Vectors already stored for this document, keyed by chunk index and text."""
+    rows = await db.execute(
+        select(DocumentChunk.chunk_index, DocumentChunk.content, DocumentChunk.embedding).where(
+            DocumentChunk.document_id == document.id, DocumentChunk.embedding.is_not(None)
+        )
+    )
+    return {(index, content): list(embedding) for index, content, embedding in rows.all()}
+
+
+async def _save_chunks(
+    db,
+    document: Document,
+    chunks,
+    vectors: list[list[float] | None],
+    model_tag: str,
+    *,
+    commit: bool = True,
+) -> None:
+    """Replace the document's chunk rows with those that have a vector.
+
+    Called with a partial set when indexing is interrupted (the rows are the
+    saved progress) and with the full set when it completes.
+    """
     await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
     db.add_all(
         [
@@ -310,25 +376,16 @@ async def _run_pipeline(db, document: Document) -> None:
                 embedding=vector,
             )
             for chunk, vector in zip(chunks, vectors, strict=True)
+            if vector is not None
         ]
     )
-
-    full_text = "\n\n".join(pages)
-    document.extracted_text = full_text[:TEXT_PREVIEW_LIMIT]
-    document.char_count = len(full_text)
-    document.chunk_count = len(chunks)
-    document.page_count = meta.get("page_count") or (len(pages) if len(pages) > 1 else None)
-    document.embedding_model = f"{embedder.name}:{embedder.model}"
-    document.doc_metadata = {**(document.doc_metadata or {}), **meta}
-    document.status = DocumentStatus.READY
-    document.error_message = None
-    document.processed_at = datetime.now(timezone.utc)
-    replaced_thumbnail = await attach_thumbnail(document, path)
-
-    await db.commit()
-    if replaced_thumbnail:
-        storage.delete(replaced_thumbnail)
-    logger.info("Indexed document %s (%d chunks)", document.id, len(chunks))
+    document.embedding_model = model_tag
+    if commit:
+        await db.commit()
+        logger.info(
+            "Saved %d/%d embedded chunks of %s before pausing",
+            sum(v is not None for v in vectors), len(vectors), document.id,
+        )
 
 
 async def _store_without_indexing(db, document: Document) -> None:
