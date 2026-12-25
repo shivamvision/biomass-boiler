@@ -48,9 +48,12 @@ def boiler_photo(data: bytes) -> bytes:
 
 
 def _pdf_first_page(path: Path) -> Image.Image:
-    import pypdfium2 as pdfium
+    from app.services.extraction import UnrenderablePDF, open_pdf_for_rendering
 
-    pdf = pdfium.PdfDocument(str(path))
+    try:
+        pdf = open_pdf_for_rendering(path)
+    except UnrenderablePDF as exc:
+        raise ImageError(f"PDF cannot be rendered: {exc}") from exc
     try:
         if len(pdf) == 0:
             raise ImageError("PDF has no pages")

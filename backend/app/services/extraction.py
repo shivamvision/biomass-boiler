@@ -81,13 +81,24 @@ def _extract_pdf(path: Path) -> tuple[list[str], dict]:
 
     blank = [i for i, text in enumerate(pages) if _visible_chars(text) < _MIN_PAGE_CHARS]
     if blank and settings.OCR_ENABLED:
-        recognised, skipped = _ocr_pdf_pages(path, blank)
-        for index, text in recognised.items():
-            if _visible_chars(text) > _visible_chars(pages[index]):
-                pages[index] = text
-        meta["ocr_pages"] = len(recognised)
-        if skipped:
-            meta["ocr_pages_skipped"] = skipped
+        try:
+            recognised, skipped = _ocr_pdf_pages(path, blank)
+        except UnrenderablePDF as exc:
+            if not any(pages):
+                raise ExtractionError(
+                    "This scanned PDF cannot be opened for OCR - the file is damaged "
+                    f"({exc}). Re-save it (for example Print to PDF) and upload it as a new version."
+                ) from exc
+            # Partly scanned: index the pages that do have text rather than nothing.
+            logger.warning("OCR skipped for %s, file cannot be rendered: %s", path.name, exc)
+            meta["ocr_error"] = str(exc)
+        else:
+            for index, text in recognised.items():
+                if _visible_chars(text) > _visible_chars(pages[index]):
+                    pages[index] = text
+            meta["ocr_pages"] = len(recognised)
+            if skipped:
+                meta["ocr_pages_skipped"] = skipped
 
     if not any(pages):
         if not settings.OCR_ENABLED:
@@ -102,6 +113,40 @@ def _extract_pdf(path: Path) -> tuple[list[str], dict]:
     return pages, meta
 
 
+class UnrenderablePDF(Exception):
+    """PDFium cannot open the file, even after pypdf rewrote it."""
+
+
+def open_pdf_for_rendering(path: Path):
+    """Open a PDF with PDFium, repairing it through pypdf if PDFium rejects it.
+
+    PDFium is stricter than pypdf: a file with a broken cross-reference table or
+    trailing junk reads fine as text but fails here with "Data format error".
+    pypdf can usually rebuild such a file into a clean copy PDFium accepts.
+    """
+    import pypdfium2 as pdfium
+
+    try:
+        return pdfium.PdfDocument(str(path))
+    except pdfium.PdfiumError as first:
+        try:
+            from pypdf import PdfReader, PdfWriter
+
+            reader = PdfReader(str(path), strict=False)
+            if reader.is_encrypted:
+                reader.decrypt("")
+            writer = PdfWriter()
+            for page in reader.pages:
+                writer.add_page(page)
+            buffer = io.BytesIO()
+            writer.write(buffer)
+            document = pdfium.PdfDocument(buffer.getvalue())
+        except Exception as second:  # noqa: BLE001
+            raise UnrenderablePDF(f"{first}; repair failed: {second}") from second
+        logger.info("Opened %s through a pypdf repair (%s)", path.name, first)
+        return document
+
+
 def _visible_chars(text: str) -> int:
     return sum(1 for ch in text if not ch.isspace())
 
@@ -113,7 +158,6 @@ def _ocr_pdf_pages(path: Path, indexes: list[int]) -> tuple[dict[int, str], int]
     out because of OCR_MAX_PAGES.
     """
     try:
-        import pypdfium2 as pdfium
         import pytesseract
     except ImportError as exc:  # pragma: no cover
         raise ExtractionError(f"OCR is not available: {exc}") from exc
@@ -125,7 +169,7 @@ def _ocr_pdf_pages(path: Path, indexes: list[int]) -> tuple[dict[int, str], int]
     scale = max(72, settings.OCR_DPI) / 72
     recognised: dict[int, str] = {}
 
-    pdf = pdfium.PdfDocument(str(path))
+    pdf = open_pdf_for_rendering(path)
     try:
         for index in todo:
             page = pdf[index]
