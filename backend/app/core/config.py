@@ -64,6 +64,17 @@ class Settings(BaseSettings):
     EMBEDDING_DIM: int = 1024
     EMBED_BATCH_SIZE: int = 64
 
+    # --- OCR for scanned PDFs (needs the Tesseract binary on the server) ---
+    OCR_ENABLED: bool = True
+    # Tesseract language packs, joined with "+"; each must be installed.
+    OCR_LANGUAGES: str = "ita+deu+eng"
+    OCR_DPI: int = 200
+    # Scanned pages beyond this many are skipped, so one huge scan cannot hold
+    # the worker for hours.
+    OCR_MAX_PAGES: int = 300
+    # Full path to the tesseract executable when it is not on PATH.
+    TESSERACT_CMD: str = ""
+
     # --- Chunking ---
     CHUNK_SIZE: int = 1200
     CHUNK_OVERLAP: int = 200

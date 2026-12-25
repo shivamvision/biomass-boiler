@@ -9,7 +9,16 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from pathlib import Path
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+# A page with fewer visible characters than this has no real text layer: it is
+# a scan (or a drawing), and OCR is tried on it.
+_MIN_PAGE_CHARS = 20
 
 SUPPORTED_EXTENSIONS: dict[str, str] = {
     "pdf": "application/pdf",
@@ -69,12 +78,80 @@ def _extract_pdf(path: Path) -> tuple[list[str], dict]:
         "pdf_title": str(info.get("/Title", "") or ""),
         "pdf_author": str(info.get("/Author", "") or ""),
     }
+
+    blank = [i for i, text in enumerate(pages) if _visible_chars(text) < _MIN_PAGE_CHARS]
+    if blank and settings.OCR_ENABLED:
+        recognised, skipped = _ocr_pdf_pages(path, blank)
+        for index, text in recognised.items():
+            if _visible_chars(text) > _visible_chars(pages[index]):
+                pages[index] = text
+        meta["ocr_pages"] = len(recognised)
+        if skipped:
+            meta["ocr_pages_skipped"] = skipped
+
     if not any(pages):
+        if not settings.OCR_ENABLED:
+            raise ExtractionError(
+                "No selectable text found - this looks like a scanned PDF. "
+                "OCR is turned off on this server (OCR_ENABLED=false)."
+            )
         raise ExtractionError(
-            "No selectable text found - this looks like a scanned PDF. "
-            "It needs OCR before it can be indexed."
+            "No text found, even with OCR - the scan may be blank, too faint, "
+            "or only drawings."
         )
     return pages, meta
+
+
+def _visible_chars(text: str) -> int:
+    return sum(1 for ch in text if not ch.isspace())
+
+
+def _ocr_pdf_pages(path: Path, indexes: list[int]) -> tuple[dict[int, str], int]:
+    """Render the given PDF pages and read them with Tesseract.
+
+    Returns the recognised text per page index, and how many pages were left
+    out because of OCR_MAX_PAGES.
+    """
+    try:
+        import pypdfium2 as pdfium
+        import pytesseract
+    except ImportError as exc:  # pragma: no cover
+        raise ExtractionError(f"OCR is not available: {exc}") from exc
+    if settings.TESSERACT_CMD:
+        pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD
+
+    limit = max(0, settings.OCR_MAX_PAGES)
+    todo, skipped = indexes[:limit], max(0, len(indexes) - limit)
+    scale = max(72, settings.OCR_DPI) / 72
+    recognised: dict[int, str] = {}
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        for index in todo:
+            page = pdf[index]
+            try:
+                image = page.render(scale=scale, grayscale=True).to_pil()
+            finally:
+                page.close()
+            try:
+                text = pytesseract.image_to_string(image, lang=settings.OCR_LANGUAGES)
+            except pytesseract.TesseractNotFoundError as exc:
+                raise ExtractionError(
+                    "This looks like a scanned PDF, and OCR is not available: Tesseract "
+                    "is not installed on the server (or set TESSERACT_CMD)."
+                ) from exc
+            except pytesseract.TesseractError as exc:
+                raise ExtractionError(
+                    f"OCR failed: {exc}. Check that the Tesseract language packs "
+                    f"'{settings.OCR_LANGUAGES}' are installed."
+                ) from exc
+            recognised[index] = text.strip()
+    finally:
+        pdf.close()
+
+    if skipped:
+        logger.warning("OCR read %d pages of %s and skipped %d (OCR_MAX_PAGES)", len(todo), path.name, skipped)
+    return recognised, skipped
 
 
 def _extract_docx(path: Path) -> tuple[list[str], dict]:

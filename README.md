@@ -122,6 +122,23 @@ The password is prompted for (or read from `BIOMASS_PASSWORD`). Add
 Re-running is safe: folders are matched by name and files whose content is
 already indexed are skipped.
 
+### Scanned PDFs (OCR)
+
+PDF pages with no text layer are rendered and read with Tesseract, in the
+languages listed in `OCR_LANGUAGES` (default Italian, German, English).
+Tesseract is a system program, not a Python package, so install it on the API
+server once:
+
+```bash
+sudo apt install tesseract-ocr tesseract-ocr-ita tesseract-ocr-deu   # English is included
+tesseract --list-langs                                               # should list deu, eng, ita
+```
+
+On Windows, install it from the UB Mannheim build and set `TESSERACT_CMD` to
+`tesseract.exe`. Without Tesseract, scanned PDFs fail with a message saying so;
+press "Re-index all failed" after installing it. `OCR_MAX_PAGES` caps how many
+scanned pages one document may OCR.
+
 ### Upgrading an existing database
 
 Boiler models, document categories, issues and AI conversations arrived after

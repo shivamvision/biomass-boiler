@@ -28,6 +28,7 @@ chardet>=5.2
 
 # --- Thumbnails (PDF covers, boiler model photos) ---
 pypdfium2>=4.30
+pytesseract>=0.3.13   # OCR for scanned PDFs; needs the tesseract binary
 pillow>=11.0
 
 # --- AI providers ---
