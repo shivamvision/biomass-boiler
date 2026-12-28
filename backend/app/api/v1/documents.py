@@ -354,7 +354,7 @@ async def resume_indexing(db: DbSession, _: AdminUser) -> IndexingState:
 @router.post("/upload", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)
 async def upload_documents(
     db: DbSession,
-    user: CurrentUser,
+    user: AdminUser,
     files: list[UploadFile] = File(..., description="One or more documents"),
     collection_id: uuid.UUID | None = Form(None),
     tags: str | None = Form(None, description="Comma-separated"),
@@ -534,7 +534,7 @@ async def get_document(
 
 @router.patch("/{document_id}", response_model=DocumentRead)
 async def update_document(
-    document_id: uuid.UUID, payload: DocumentUpdate, db: DbSession, user: CurrentUser
+    document_id: uuid.UUID, payload: DocumentUpdate, db: DbSession, user: AdminUser
 ) -> DocumentRead:
     document = await _get_document(db, document_id)
     if not _may_modify(user, document):
@@ -666,7 +666,7 @@ async def similar_documents(
 
 @router.post("/{document_id}/reprocess", response_model=Message)
 async def reprocess_document(
-    document_id: uuid.UUID, db: DbSession, user: CurrentUser
+    document_id: uuid.UUID, db: DbSession, user: AdminUser
 ) -> Message:
     document = await _get_document(db, document_id)
     if not _may_modify(user, document):
@@ -708,7 +708,7 @@ async def list_versions(
 async def upload_new_version(
     document_id: uuid.UUID,
     db: DbSession,
-    user: CurrentUser,
+    user: AdminUser,
     file: UploadFile = File(..., description="The replacement file"),
     note: str | None = Form(None, description="What changed in this revision"),
 ) -> DocumentDetail:
@@ -854,10 +854,10 @@ async def reindex_failed(
 @router.post("/bulk-reprocess", response_model=Message)
 async def bulk_reprocess(
     db: DbSession,
-    user: CurrentUser,
+    user: AdminUser,
     document_ids: list[uuid.UUID] = Body(..., embed=True),
 ) -> Message:
-    """Requeue the selected documents. Administrators any; other users their own uploads."""
+    """Requeue the selected documents (administrators only)."""
     ids = list(dict.fromkeys(document_ids))
     if not ids:
         raise HTTPException(
@@ -892,7 +892,7 @@ async def bulk_reprocess(
 
 @router.delete("/{document_id}", response_model=Message)
 async def delete_document(
-    document_id: uuid.UUID, db: DbSession, user: CurrentUser
+    document_id: uuid.UUID, db: DbSession, user: AdminUser
 ) -> Message:
     document = await _get_document(db, document_id)
     if not _may_modify(user, document):
@@ -921,10 +921,10 @@ async def delete_document(
 
 
 @router.post("/move", response_model=Message)
-async def move_documents(payload: DocumentMove, db: DbSession, user: CurrentUser) -> Message:
+async def move_documents(payload: DocumentMove, db: DbSession, user: AdminUser) -> Message:
     """File documents into a folder (or, with a null folder, back at the top level).
 
-    Administrators move anything; other users only what they uploaded.
+    Administrators only: technicians read the library but never reorganise it.
     """
     if payload.collection_id is not None:
         exists = (

@@ -92,6 +92,16 @@ Sign in with `FIRST_ADMIN_EMAIL` / `FIRST_ADMIN_PASSWORD` from your `.env`. The
 account is flagged `must_change_password`, so the first thing it does is force
 a password change.
 
+The web app has two panels, chosen by role at sign-in:
+
+- **Admins** get the admin panel (`src/pages`, `src/components/layout/AppShell.tsx`):
+  Document Centre, issues, boiler models, AI knowledge, users and settings.
+- **Technicians** get the technician panel (`src/tech`): the mobile app's
+  sections on the web — Home, AI Assistant, Diagnose, Add Issue, My Issues,
+  Documents, Boiler Models, Favorites, Quick Search, Notifications, Profile
+  (personal details, address, my boilers, notifications, password, language)
+  and Help & Support. It has no admin tools.
+
 ### 4. Mobile app
 
 ```bash
@@ -260,8 +270,11 @@ provider afterwards.
 - Refresh **rotates**: presenting a token burns it and issues a new pair, so a
   stolen token is single-use.
 - Changing or resetting a password revokes every outstanding session.
-- Two roles. `admin` manages users, folders and all documents; `user` can
-  upload, browse, search, and modify (including move) their own uploads.
+- Two roles. `admin` manages users, folders, boiler models, lists and all
+  documents. `user` (a technician) reads the library and boiler models, asks the
+  AI assistant, and raises and works their own cases — the same things the
+  mobile app offers. Technicians cannot upload, edit, move, re-index, replace or
+  delete documents; the API refuses those with 403.
 - Guards prevent removing the last active administrator, and prevent an admin
   from disabling, demoting or deleting their own account.
 - Deleting a user never deletes their documents — `uploaded_by_id` is
@@ -296,29 +309,29 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | GET/POST | `/api/v1/collections` | Folder tree as a flat list with `parent_id`, direct and subtree document counts; create with optional `parent_id` |
 | GET | `/api/v1/collections/{id}` | One folder with its breadcrumb `ancestors` and `children` |
 | PATCH/DELETE | `/api/v1/collections/{id}` | Rename, recolour or move (`parent_id`; cycles rejected). Deleting moves its documents and subfolders up to the parent |
-| POST | `/api/v1/documents/move` | File documents into a folder (`collection_id` null = top level) |
+| POST | `/api/v1/documents/move` | File documents into a folder (`collection_id` null = top level) — admin |
 | GET | `/api/v1/documents` | search, status, folder (`collection_id`, `include_subfolders`, `unfiled`), uploader, extension, tag, sort |
-| POST | `/api/v1/documents/upload` | Multi-file multipart |
+| POST | `/api/v1/documents/upload` | Multi-file multipart — admin |
 | GET | `/api/v1/documents/tags` | Distinct tags |
 | GET | `/api/v1/documents/supported-types` | |
 | GET | `/api/v1/documents/categories` | Library shelves with counts, icon and colour |
 | GET/POST | `/api/v1/document-categories`, `/fault-types`, `/boiler-categories` | Admin-managed lists (read: any user, write: admin) |
 | PATCH/DELETE | `/api/v1/document-categories/{id}` etc. | Deleting a document category moves its documents to Other |
-| GET/POST | `/api/v1/documents/{id}/versions` | Version history / upload a replacement file |
+| GET/POST | `/api/v1/documents/{id}/versions` | Version history / upload a replacement file (admin) |
 | GET | `/api/v1/documents/{id}/versions/{version_id}/download` | A superseded file |
 | POST | `/api/v1/documents/reindex-all` | Requeue every document — admin |
 | POST | `/api/v1/documents/reindex-failed` | Requeue every failed document, library-wide or under `?collection_id=`; also requeues documents stalled in processing — admin |
-| POST | `/api/v1/documents/bulk-reprocess` | Requeue the given `document_ids` (admin: any; others: own uploads) |
+| POST | `/api/v1/documents/bulk-reprocess` | Requeue the given `document_ids` — admin |
 | GET | `/api/v1/documents/status-counts` | Documents per indexing state (library-wide or under `?collection_id=`), plus whether indexing is stopped |
 | POST | `/api/v1/documents/indexing/pause`, `/indexing/resume` | Stop / resume the ingestion worker in every API process; queued documents keep their place — admin |
 | GET | `/api/v1/documents/recently-viewed` | Current user's recently opened documents |
-| GET/PATCH/DELETE | `/api/v1/documents/{id}` | |
+| GET/PATCH/DELETE | `/api/v1/documents/{id}` | PATCH and DELETE: admin |
 | POST | `/api/v1/documents/{id}/view` | Record an open (mobile) |
 | GET | `/api/v1/documents/{id}/download` | |
 | GET | `/api/v1/documents/{id}/thumbnail` | WebP cover (PDF page 1 or the image) |
 | GET | `/api/v1/documents/{id}/chunks` | Paginated |
 | GET | `/api/v1/documents/{id}/similar` | Nearest neighbours |
-| POST | `/api/v1/documents/{id}/reprocess` | Re-index (also allowed for a document stalled in processing for over 30 min) |
+| POST | `/api/v1/documents/{id}/reprocess` | Re-index (also allowed for a document stalled in processing for over 30 min) — admin |
 | POST | `/api/v1/documents/bulk-delete` | Admin |
 | GET | `/api/v1/boiler-models`, `/boiler-models/fuel-types` | Search, paginate; non-admins see active models |
 | GET | `/api/v1/boiler-models/{id}` | With per-category document counts, features, specifications |

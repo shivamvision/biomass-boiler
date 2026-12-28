@@ -52,6 +52,46 @@ export interface User extends ProfileFields {
   updated_at: string;
 }
 
+export interface AppNotification {
+  id: string;
+  kind: "issue_created" | "issue_status_changed" | "issue_priority_changed" | string;
+  title: string;
+  body: string;
+  issue_id: string | null;
+  read: boolean;
+  created_at: string;
+}
+
+export interface FavoriteIds {
+  document_ids: string[];
+  boiler_model_ids: string[];
+}
+
+/** A boiler a technician looks after, so Diagnose and Add Issue can prefill it. */
+export interface UserBoiler {
+  id: string;
+  nickname: string | null;
+  serial_number: string | null;
+  site_name: string | null;
+  site_address: string | null;
+  /** YYYY-MM-DD */
+  installed_on: string | null;
+  notes: string | null;
+  boiler_model: BoilerModel | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserBoilerInput {
+  boiler_model_id?: string | null;
+  nickname?: string | null;
+  serial_number?: string | null;
+  site_name?: string | null;
+  site_address?: string | null;
+  installed_on?: string | null;
+  notes?: string | null;
+}
+
 export interface SupportInfo {
   company_name: string;
   phone: string | null;
@@ -392,6 +432,11 @@ export interface BoilerModel extends BoilerModelInput {
 export interface BoilerModelDetail extends BoilerModel {
   categories: CategoryCount[];
   open_issue_count: number;
+}
+
+export interface Favorites {
+  documents: DocumentRecord[];
+  boiler_models: BoilerModel[];
 }
 
 export interface QuickSearchResponse {

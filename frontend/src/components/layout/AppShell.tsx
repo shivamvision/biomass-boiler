@@ -1,5 +1,4 @@
 import {
-  Bot,
   Brain,
   ClipboardList,
   Factory,
@@ -27,7 +26,6 @@ const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/documents", label: "Document Centre", icon: FolderTree, end: false },
   { to: "/issues", label: "Issues", icon: ClipboardList, end: false },
-  { to: "/assistant", label: "AI Assistant", icon: Bot, end: false, technicianOnly: true },
   { to: "/search", label: "Search & Ask", icon: Search, end: false },
   { to: "/boiler-models", label: "Boiler Models", icon: Factory, end: false, adminOnly: true },
   { to: "/ai-knowledge", label: "AI Knowledge", icon: Brain, end: false, adminOnly: true },
@@ -36,7 +34,7 @@ const NAV = [
   { to: "/settings/support", label: "Support", icon: LifeBuoy, end: false, adminOnly: true },
 ];
 
-function useTheme() {
+export function useTheme() {
   const [dark, setDark] = useState(() => {
     const stored = localStorage.getItem("bb.theme");
     if (stored) return stored === "dark";
@@ -62,10 +60,7 @@ export function AppShell() {
     navigate("/login", { replace: true });
   };
 
-  // The assistant is the technicians' tool; admins see conversations on each issue.
-  const nav = NAV.filter(
-    (item) => (!item.adminOnly || isAdmin) && (!item.technicianOnly || !isAdmin),
-  );
+  const nav = NAV.filter((item) => !item.adminOnly || isAdmin);
 
   return (
     <div className="flex h-full">

@@ -42,6 +42,12 @@ import type {
   UploadResponse,
   User,
   UserCreated,
+  AppNotification,
+  FavoriteIds,
+  Favorites,
+  ProfileFields,
+  UserBoiler,
+  UserBoilerInput,
 } from "@/types";
 
 const API_PREFIX = "/api/v1";
@@ -283,6 +289,40 @@ export const api = {
       auth: false,
     }),
   me: () => request<User>("/auth/me"),
+  updateMe: (
+    payload: Partial<ProfileFields> & {
+      full_name?: string;
+      language?: string;
+      notify_case_updates?: boolean;
+      notify_new_cases?: boolean;
+    },
+  ) => request<User>("/auth/me", { method: "PATCH", body: payload }),
+
+  // --- the signed-in user's own things (technician panel) ---
+  listNotifications: (params: { page?: number; page_size?: number; unread_only?: boolean } = {}) =>
+    request<Page<AppNotification>>(`/notifications${query(params)}`),
+  unreadCount: () => request<{ unread: number }>("/notifications/unread-count"),
+  markNotificationRead: (id: string) =>
+    request<AppNotification>(`/notifications/${id}/read`, { method: "POST" }),
+  markAllNotificationsRead: () =>
+    request<{ detail: string }>("/notifications/read-all", { method: "POST" }),
+  favorites: () => request<Favorites>("/me/favorites"),
+  favoriteIds: () => request<FavoriteIds>("/me/favorites/ids"),
+  setDocumentFavorite: (id: string, favorite: boolean) =>
+    request<{ detail: string }>(`/me/favorites/documents/${id}`, {
+      method: favorite ? "PUT" : "DELETE",
+    }),
+  setModelFavorite: (id: string, favorite: boolean) =>
+    request<{ detail: string }>(`/me/favorites/boiler-models/${id}`, {
+      method: favorite ? "PUT" : "DELETE",
+    }),
+  myBoilers: () => request<UserBoiler[]>("/me/boilers"),
+  addBoiler: (payload: UserBoilerInput) =>
+    request<UserBoiler>("/me/boilers", { method: "POST", body: payload }),
+  updateBoiler: (id: string, payload: UserBoilerInput) =>
+    request<UserBoiler>(`/me/boilers/${id}`, { method: "PATCH", body: payload }),
+  removeBoiler: (id: string) =>
+    request<{ detail: string }>(`/me/boilers/${id}`, { method: "DELETE" }),
   changePassword: (current_password: string, new_password: string) =>
     request<{ detail: string }>("/auth/change-password", {
       method: "POST",
@@ -552,6 +592,7 @@ export const api = {
     description: string;
     priority?: string;
     boiler_model_id?: string | null;
+    fault_type_id?: string | null;
     serial_number?: string | null;
     site_name?: string | null;
     assistance_method?: string | null;

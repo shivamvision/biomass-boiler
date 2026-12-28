@@ -337,7 +337,10 @@ function ChatView({ id }: { id: string }) {
     queryFn: () => api.getConversation(id),
   });
 
-  const [input, setInput] = useState("");
+  // Diagnose and a case page hand over a draft: shown in the box, not sent.
+  const [input, setInput] = useState(
+    () => (location.state as { draft?: string } | null)?.draft ?? "",
+  );
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ question: string; message: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
