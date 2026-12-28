@@ -13,6 +13,7 @@ from app.models.boiler import BoilerModel
 from app.models.conversation import ConversationMessage, MessageRole
 from app.models.issue import Issue
 from app.schemas.document import SearchHit, SearchRequest
+from app.services.language import detect_language
 from app.services.search import build_context, semantic_search
 
 CITED_SYSTEM_PROMPT = """You are the diagnostic assistant for field engineers \
@@ -31,6 +32,8 @@ Never fill gaps from general knowledge.
 - For fault finding, give an ordered checklist the engineer can work through on site.
 - Where work involves electrical, pressure or combustion hazards, remind the \
 engineer to isolate the boiler as the manual instructs before starting.
+- Write the answer in the language the question is written in, even when the \
+excerpts are in another language.
 - Be concise; engineers read this on a phone."""
 
 DIRECT_SYSTEM_PROMPT = """You are an experienced HERZ biomass boiler service \
@@ -58,8 +61,9 @@ nothing else in that case.
 - If the steps involve opening the boiler or working on electrical parts, begin \
 with the safety step the passages give; if they give none, begin with a step telling \
 the engineer to switch the boiler off and let it cool down.
-- Answer in the language of the engineer's question unless told otherwise, and keep \
-the whole answer in that one language.
+- Write the whole answer in the language the question is written in, even when \
+the passages are in another language: translate what they say. Keep it in that \
+one language throughout.
 - Copy units, tolerances, error codes, model numbers and safety limits exactly.
 - Keep it short and plain: no headings, no tables, **bold** only for a key value \
 or warning."""
@@ -82,8 +86,32 @@ NO_MATCH_ANSWER = {
         "consulta i manuali di servizio e gli schemi elettrici di questo modello."
     ),
 }
-# Languages other than English that answers are explicitly asked to use.
-REPLY_LANGUAGES = {"it": "Italian"}
+# Account languages, used when the question alone does not show its language
+# (a bare error code, say).
+LANGUAGE_NAMES = {"en": "English", "it": "Italian"}
+
+
+def reply_language(question: str, account_language: str) -> str:
+    return detect_language(question) or LANGUAGE_NAMES.get(account_language, "English")
+
+
+def language_reminder(reply_in: str) -> str:
+    """The last line of the prompt. Models drift to the language of the passages
+    (often Italian or German) unless told, by name, right at the end."""
+    return (
+        f"Write your whole answer in {reply_in}, the language of the Question, even "
+        f"though the excerpts may be in another language: translate them into {reply_in}. "
+        "Keep error codes, part numbers, parameter names and values exactly as written."
+    )
+
+
+def build_question_message(header: str, question: str, context: str, reply_in: str) -> str:
+    return (
+        (f"{header}\n\n" if header else "")
+        + f"Question: {question}\n\n"
+        + f"Excerpts from the documentation library:\n\n{context}\n\n"
+        + language_reminder(reply_in)
+    )
 
 
 @dataclass(slots=True)
@@ -153,23 +181,16 @@ async def answer(
         messages.pop(0)
 
     header = _context_header(boiler_model, issue)
+    reply_in = reply_language(question, language)
     messages.append(
         {
             "role": "user",
-            "content": (
-                (f"{header}\n\n" if header else "")
-                + f"Question: {question}\n\n"
-                + f"Excerpts from the documentation library:\n\n{build_context(hits)}"
-            ),
+            "content": build_question_message(header, question, build_context(hits), reply_in),
         }
     )
 
     system = CITED_SYSTEM_PROMPT if settings.ASSISTANT_SHOW_SOURCES else DIRECT_SYSTEM_PROMPT
-    if language in REPLY_LANGUAGES:
-        system += (
-            f"\n- Reply in {REPLY_LANGUAGES[language]}. Quote error codes, part numbers "
-            "and values exactly as the excerpts give them, even when they are in another language."
-        )
+    system += f"\n- Reply in {reply_in}."
     content = await chat.complete(system=system, messages=messages, max_tokens=4096)
     return AssistantReply(content=content, sources=hits, provider=chat.name, model=chat.model)
 

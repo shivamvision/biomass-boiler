@@ -169,7 +169,7 @@ def _ocr_pdf_pages(path: Path, indexes: list[int]) -> tuple[dict[int, str], int]
     try:
         import pytesseract
     except ImportError as exc:  # pragma: no cover
-        raise ExtractionError(f"OCR is not available: {exc}") from exc
+        raise OCRUnavailable(f"OCR is not available: {exc}") from exc
     if settings.TESSERACT_CMD:
         pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD
 
