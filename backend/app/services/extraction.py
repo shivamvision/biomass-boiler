@@ -92,6 +92,11 @@ def _extract_pdf(path: Path) -> tuple[list[str], dict]:
             # Partly scanned: index the pages that do have text rather than nothing.
             logger.warning("OCR skipped for %s, file cannot be rendered: %s", path.name, exc)
             meta["ocr_error"] = str(exc)
+        except OCRUnavailable as exc:
+            if not any(pages):
+                raise ExtractionError(str(exc)) from exc
+            logger.warning("OCR skipped for %s: %s", path.name, exc)
+            meta["ocr_error"] = str(exc)
         else:
             for index, text in recognised.items():
                 if _visible_chars(text) > _visible_chars(pages[index]):
@@ -111,6 +116,10 @@ def _extract_pdf(path: Path) -> tuple[list[str], dict]:
             "or only drawings."
         )
     return pages, meta
+
+
+class OCRUnavailable(Exception):
+    """Tesseract (or a language pack) is missing, so pages cannot be read."""
 
 
 class UnrenderablePDF(Exception):
@@ -180,12 +189,12 @@ def _ocr_pdf_pages(path: Path, indexes: list[int]) -> tuple[dict[int, str], int]
             try:
                 text = pytesseract.image_to_string(image, lang=settings.OCR_LANGUAGES)
             except pytesseract.TesseractNotFoundError as exc:
-                raise ExtractionError(
+                raise OCRUnavailable(
                     "This looks like a scanned PDF, and OCR is not available: Tesseract "
                     "is not installed on the server (or set TESSERACT_CMD)."
                 ) from exc
             except pytesseract.TesseractError as exc:
-                raise ExtractionError(
+                raise OCRUnavailable(
                     f"OCR failed: {exc}. Check that the Tesseract language packs "
                     f"'{settings.OCR_LANGUAGES}' are installed."
                 ) from exc

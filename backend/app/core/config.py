@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     EMBEDDING_DIM: int = 1024
     EMBED_BATCH_SIZE: int = 64
 
+    # --- AI assistant ---
+    # false: answers read as direct expert answers - no [1] citations and no
+    # source list in the apps. The sources are still stored with each message.
+    ASSISTANT_SHOW_SOURCES: bool = False
+
     # --- OCR for scanned PDFs (needs the Tesseract binary on the server) ---
     OCR_ENABLED: bool = True
     # Tesseract language packs, joined with "+"; each must be installed.
