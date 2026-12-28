@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import String, case, cast, func, or_, select
+from fastapi import APIRouter, Body, HTTPException, Query, status
+from sqlalchemy import String, case, cast, delete, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import AdminUser, CurrentUser, DbSession, Pagination
@@ -307,6 +307,26 @@ async def unlink_document(
     await db.commit()
     db.expire(issue)
     return _detail(await _get_issue(db, issue_id, user, detail=True))
+
+
+@router.post("/bulk-delete", response_model=Message)
+async def bulk_delete_issues(
+    db: DbSession,
+    _: AdminUser,
+    issue_ids: list[uuid.UUID] = Body(..., embed=True),
+) -> Message:
+    """Delete several issues at once. Linked conversations are kept, unlinked;
+    document links and notifications about the issues go with them."""
+    ids = list(dict.fromkeys(issue_ids))
+    if not ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No issues were selected")
+    result = await db.execute(delete(Issue).where(Issue.id.in_(ids)))
+    await db.commit()
+    deleted = result.rowcount or 0
+    detail = f"Deleted {deleted} issue(s). Linked conversations were kept."
+    if deleted < len(ids):
+        detail += f" {len(ids) - deleted} were already gone."
+    return Message(detail=detail)
 
 
 @router.delete("/{issue_id}", response_model=Message)

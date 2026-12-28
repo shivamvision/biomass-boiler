@@ -561,6 +561,8 @@ export const api = {
     request<IssueDetail>(`/issues/${id}`, { method: "PATCH", body: payload }),
   deleteIssue: (id: string) =>
     request<{ detail: string }>(`/issues/${id}`, { method: "DELETE" }),
+  bulkDeleteIssues: (issue_ids: string[]) =>
+    request<{ detail: string }>("/issues/bulk-delete", { method: "POST", body: { issue_ids } }),
   linkIssueDocument: (id: string, document_id: string) =>
     request<IssueDetail>(`/issues/${id}/documents`, {
       method: "POST",

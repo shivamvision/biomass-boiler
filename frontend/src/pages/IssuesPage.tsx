@@ -1,13 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
-import { ClipboardList, Search as SearchIcon, X } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClipboardList, Search as SearchIcon, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { IssueStatusBadge, PriorityBadge } from "@/components/IssueBadges";
 import { PageHeader } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/form";
 import { Badge, Card, EmptyState, LoadingBlock, Pagination } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/context/AuthContext";
 import { useDebounced } from "@/hooks/useDebounced";
 import { ApiError, api } from "@/lib/api";
@@ -26,7 +28,11 @@ const PRIORITIES = Object.entries(ISSUE_PRIORITY_LABELS) as [IssuePriority, stri
 
 export function IssuesPage() {
   const { isAdmin } = useAuth();
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const page = Number(params.get("page") ?? 1);
   const statuses = params.getAll("status");
@@ -87,6 +93,33 @@ export function IssuesPage() {
 
   const issues = issuesQuery.data?.items ?? [];
   const total = issuesQuery.data?.total ?? 0;
+
+  // Selection is per page: it never survives paging or a change of filters.
+  useEffect(
+    () => setSelected(new Set()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [page, search, statuses.join(","), priority, boilerModelId, faultTypeId],
+  );
+  const allSelected = issues.length > 0 && issues.every((i) => selected.has(i.id));
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(issues.map((i) => i.id)));
+  const toggleOne = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+
+  const bulkDelete = useMutation({
+    mutationFn: () => api.bulkDeleteIssues([...selected]),
+    onSuccess: (response) => {
+      toast.success(response.detail);
+      setConfirmDelete(false);
+      setSelected(new Set());
+      queryClient.invalidateQueries({ queryKey: ["issues"] });
+      queryClient.invalidateQueries({ queryKey: ["stats"] });
+    },
+    onError: (e) => toast.error("Could not delete", e instanceof ApiError ? e.message : String(e)),
+  });
   const activeFilters =
     [search, priority, boilerModelId, faultTypeId].filter(Boolean).length + statuses.length;
 
@@ -210,10 +243,35 @@ export function IssuesPage() {
           />
         ) : (
           <div className="overflow-x-auto">
+            {isAdmin && selected.size > 0 && (
+              <div className="flex items-center justify-between gap-3 border-b border-border bg-primary/5 px-4 py-2.5 text-sm">
+                <span className="font-medium">{selected.size} selected</span>
+                <div className="flex gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
+                    Clear selection
+                  </Button>
+                  <Button variant="destructive" size="sm" onClick={() => setConfirmDelete(true)}>
+                    <Trash2 />
+                    Delete
+                  </Button>
+                </div>
+              </div>
+            )}
             <table className="w-full text-sm">
               <thead className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Issue</th>
+                  {isAdmin && (
+                    <th className="w-10 px-4 py-2.5">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-[var(--primary)]"
+                        checked={allSelected}
+                        onChange={toggleAll}
+                        aria-label="Select all on this page"
+                      />
+                    </th>
+                  )}
+                  <th className={cn("py-2.5 font-medium", isAdmin ? "px-2" : "px-4")}>Issue</th>
                   <th className="hidden px-2 py-2.5 font-medium xl:table-cell">Fault</th>
                   <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Boiler model</th>
                   <th className="px-2 py-2.5 font-medium">Priority</th>
@@ -225,9 +283,23 @@ export function IssuesPage() {
                 {issues.map((issue) => (
                   <tr
                     key={issue.id}
-                    className="border-b border-border last:border-0 hover:bg-accent/40"
+                    className={cn(
+                      "border-b border-border last:border-0 hover:bg-accent/40",
+                      selected.has(issue.id) && "bg-primary/5",
+                    )}
                   >
-                    <td className="px-4 py-3">
+                    {isAdmin && (
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[var(--primary)]"
+                          checked={selected.has(issue.id)}
+                          onChange={() => toggleOne(issue.id)}
+                          aria-label={`Select ${issue.reference}`}
+                        />
+                      </td>
+                    )}
+                    <td className={cn("py-3", isAdmin ? "px-2" : "px-4")}>
                       <Link to={`/issues/${issue.id}`} className="group block min-w-0">
                         <span className="font-mono text-xs text-muted-foreground">
                           {issue.reference}
@@ -288,6 +360,27 @@ export function IssuesPage() {
           onPageChange={(next) => setParam("page", String(next))}
         />
       </Card>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => bulkDelete.mutate()}
+        loading={bulkDelete.isPending}
+        confirmLabel="Delete issues"
+        title={`Delete ${selected.size} issue(s)?`}
+        message={
+          <>
+            {issues
+              .filter((i) => selected.has(i.id))
+              .slice(0, 5)
+              .map((i) => i.reference)
+              .join(", ")}
+            {selected.size > 5 ? ` and ${selected.size - 5} more` : ""} will be removed for
+            everyone, including the engineers who raised them. Their AI conversations are kept.
+            This cannot be undone.
+          </>
+        }
+      />
     </div>
   );
 }

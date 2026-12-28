@@ -326,6 +326,7 @@ Interactive docs at `http://127.0.0.1:8000/docs`.
 | POST/PATCH/DELETE | `/api/v1/boiler-models[/{id}]` | Admin |
 | GET/POST | `/api/v1/issues` | Cases (`HS-2026-00042`); non-admins see only their own. Create accepts `conversation_ids` / `document_ids` from a prior diagnosis |
 | GET/PATCH/DELETE | `/api/v1/issues/{id}` | Delete is admin-only |
+| POST | `/api/v1/issues/bulk-delete` | Delete the given `issue_ids`; linked conversations are kept — admin |
 | POST/DELETE | `/api/v1/issues/{id}/documents[/{document_id}]` | Documents consulted for an issue |
 | GET/POST | `/api/v1/conversations` | AI assistant threads, optionally tied to an issue / model |
 | GET/PATCH/DELETE | `/api/v1/conversations/{id}` | Detail with messages / rename or link to a case / delete |
