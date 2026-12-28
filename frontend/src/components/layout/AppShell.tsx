@@ -1,4 +1,5 @@
 import {
+  Bot,
   Brain,
   ClipboardList,
   Factory,
@@ -26,6 +27,7 @@ const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/documents", label: "Document Centre", icon: FolderTree, end: false },
   { to: "/issues", label: "Issues", icon: ClipboardList, end: false },
+  { to: "/assistant", label: "AI Assistant", icon: Bot, end: false, technicianOnly: true },
   { to: "/search", label: "Search & Ask", icon: Search, end: false },
   { to: "/boiler-models", label: "Boiler Models", icon: Factory, end: false, adminOnly: true },
   { to: "/ai-knowledge", label: "AI Knowledge", icon: Brain, end: false, adminOnly: true },
@@ -60,7 +62,10 @@ export function AppShell() {
     navigate("/login", { replace: true });
   };
 
-  const nav = NAV.filter((item) => !item.adminOnly || isAdmin);
+  // The assistant is the technicians' tool; admins see conversations on each issue.
+  const nav = NAV.filter(
+    (item) => (!item.adminOnly || isAdmin) && (!item.technicianOnly || !isAdmin),
+  );
 
   return (
     <div className="flex h-full">

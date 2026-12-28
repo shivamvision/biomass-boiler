@@ -16,6 +16,7 @@ import type {
   Collection,
   CollectionDetail,
   ConversationDetail,
+  ConversationMessage,
   Conversation,
   DocumentCategoryItem,
   DocumentChunk,
@@ -575,6 +576,15 @@ export const api = {
   listConversations: (params: ConversationQuery = {}) =>
     request<Page<Conversation>>(`/conversations${query(params)}`),
   getConversation: (id: string) => request<ConversationDetail>(`/conversations/${id}`),
+  createConversation: (body: { title?: string; boiler_model_id?: string; issue_id?: string }) =>
+    request<ConversationDetail>("/conversations", { method: "POST", body }),
+  updateConversation: (id: string, body: { title?: string; issue_id?: string | null }) =>
+    request<Conversation>(`/conversations/${id}`, { method: "PATCH", body }),
+  sendMessage: (id: string, content: string) =>
+    request<{ user_message: ConversationMessage; assistant_message: ConversationMessage }>(
+      `/conversations/${id}/messages`,
+      { method: "POST", body: { content } },
+    ),
   deleteConversation: (id: string) =>
     request<{ detail: string }>(`/conversations/${id}`, { method: "DELETE" }),
 

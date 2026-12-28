@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
+import { AssistantPage } from "@/pages/AssistantPage";
 import { Button } from "@/components/ui/button";
 import { EmptyState, LoadingBlock } from "@/components/ui/primitives";
 import { ToastProvider } from "@/components/ui/toast";
@@ -34,7 +35,15 @@ const queryClient = new QueryClient({
   },
 });
 
-function RequireAuth({ children, adminOnly }: { children: React.ReactNode; adminOnly?: boolean }) {
+function RequireAuth({
+  children,
+  adminOnly,
+  technicianOnly,
+}: {
+  children: React.ReactNode;
+  adminOnly?: boolean;
+  technicianOnly?: boolean;
+}) {
   const { user, loading, isAdmin } = useAuth();
 
   if (loading) return <LoadingBlock label="Checking your session…" />;
@@ -46,6 +55,21 @@ function RequireAuth({ children, adminOnly }: { children: React.ReactNode; admin
         <EmptyState
           title="Administrators only"
           description="Ask an administrator if you need access to this area."
+          action={
+            <Button variant="outline" onClick={() => history.back()}>
+              Go back
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+  if (technicianOnly && isAdmin) {
+    return (
+      <div className="p-6">
+        <EmptyState
+          title="For technicians"
+          description="The AI assistant is part of the technicians' panel. Their conversations are listed on each issue."
           action={
             <Button variant="outline" onClick={() => history.back()}>
               Go back
@@ -92,6 +116,17 @@ export default function App() {
               <Route path="documents" element={<DocumentCenterPage />} />
               <Route path="documents/:documentId" element={<DocumentDetailPage />} />
               <Route path="search" element={<SearchPage />} />
+              {["assistant", "assistant/:conversationId"].map((path) => (
+                <Route
+                  key={path}
+                  path={path}
+                  element={
+                    <RequireAuth technicianOnly>
+                      <AssistantPage />
+                    </RequireAuth>
+                  }
+                />
+              ))}
               <Route path="issues" element={<IssuesPage />} />
               <Route path="issues/:issueId" element={<IssueDetailPage />} />
               <Route path="boiler-models" element={<BoilerModelsPage />} />
